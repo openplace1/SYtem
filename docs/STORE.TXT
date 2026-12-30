@@ -1,0 +1,110 @@
+SYStore repositories - the protocol, version 2
+==============================================
+
+SYStore, the app store of SYtem, takes apps from repositories on the web and
+from its local folder /Store. SYtem's own apps are in the signed repository in
+the folder pc/ of github.com/openplace1/SYStore (its folder esp32/ is
+SYmbedded's, signed with that system's key; tools/store-repos.cfg becomes
+/Store/REPOS.CFG; tools/publish_store.py publishes it); SYtem's disk keeps
+only the drivers in /Store/Drivers. This text is for whoever runs such a
+repository: what the server serves, how SYStore checks it, and what is meant
+to come later. tools/make_store.py builds a repository from a folder of apps
+and tools/store_sign.py makes and uses the keys.
+
+A repository
+------------
+
+A repository is any HTTPS server; SYStore never uses plain http. Under its
+address it serves:
+
+    INDEX.TXT          the list of the apps (below)
+    INDEX.SIG          the signature of INDEX.TXT, when the repository has a key
+    ID/APP.CFG         for every app ID: its description (README: SYStore)
+    ID/PROGRAM.BIN     its program
+    ID/LOGO.BMP ...    its logo and screenshots
+
+An administrator of a SYtem computer adds repositories to /Store/REPOS.CFG,
+one per line:
+
+    Name=https://store.example.org/sytem/ key=04ab12...
+
+Name is what the store shows next to the developer. key= is optional: the
+public key of the repository, the uncompressed P-256 point 04 || X || Y as
+130 hexadecimal digits (store_sign.py keygen prints it). Lines starting
+with # are comments.
+
+INDEX.TXT
+---------
+
+Lines end with CR LF or LF. Lines starting with # are comments; lines
+starting with @ say something about the whole index:
+
+    @format 2              this text's version of the format
+    @serial 1764361200     a number that grows with every publication
+    @expires 2027-01-31    after this day SYStore does not take the index
+
+Every other line is one app:
+
+    ID PROGRAM.BIN SHA256 FILE:SHA256 FILE:SHA256 ...
+
+ID is up to 8 letters and digits, PROGRAM.BIN an 8.3 name ending in .BIN,
+SHA256 the SHA-256 of the program in 64 hexadecimal digits, and then the
+other files of the folder with their SHA-256, APP.CFG among them. Format 1
+(no @ lines, files without :SHA256) is still read from repositories without
+a key.
+
+Signatures
+----------
+
+INDEX.SIG is an ECDSA signature on P-256 with SHA-256 (FIPS 186-4) of the
+bytes of INDEX.TXT, DER encoded (a SEQUENCE of r and s) as in X.509.
+store_sign.py signs with the deterministic nonce of RFC 6979, so signing the
+same index again gives the same signature.
+
+What SYStore checks
+-------------------
+
+For a repository with key=:
+
+  1. INDEX.SIG must be a valid signature of INDEX.TXT by that key;
+  2. the index must have @format 2 and @serial, and @serial must not be lower
+     than the last one this computer took from the repository (kept in
+     /Store/Net/SERIALS.CFG): an attacker who keeps an old index with an old,
+     weak version of an app cannot serve it again;
+  3. when the index has @expires and the computer's clock is past that day,
+     the index is refused (a mirror that stopped updating is noticed);
+  4. every file it downloads must have the SHA-256 the index gives, APP.CFG
+     included, so the permissions an app asks for are the ones the
+     repository signed; a file the index names without a checksum is not
+     taken.
+
+Without key=, SYStore trusts what the HTTPS server sends (its certificate must
+chain to /Drivers/ROOTS.PEM), checks the program's SHA-256 and every other
+file that has one.
+
+In both cases a program that does not match is never saved, the kernel
+copies a program of /Store/Net into /GUI/Apps only with the SHA-256 that
+APP.CFG got from the index, and IDs of the local /Store stay local.
+
+Publishing
+----------
+
+    python3 tools/store_sign.py keygen repo.key      (once; keep repo.key secret)
+    python3 tools/make_store.py OUT SOURCE ID=PROGRAM.BIN ... --key repo.key
+
+make_store.py writes INDEX.TXT with @format 2, @serial (the time in seconds)
+and the checksums of all files, and INDEX.SIG when it gets a key. Copy OUT to
+the server as it is.
+
+Later (reserved, not in SYtem yet)
+----------------------------------
+
+These names are reserved so the format can grow without breaking:
+
+  - @mirror https://...      other servers with the same files
+  - ID/COMMENTS.TXT          comments of users, date|author|text per line,
+                             and a way to send them with an account
+  - ID/RATING.TXT            ratings
+  - ID/CHANGES.TXT           what changed in each version
+  - @revoked ID SHA256       a program the repository withdraws: SYStore
+                             would offer to remove it

@@ -1,0 +1,163 @@
+Wi-Fi in SYtem: a design
+========================
+
+Status: the part that does not depend on the card is built: apps/wifi (wpa.h)
+has the WPA2-Personal key (PBKDF2-HMAC-SHA1), the PRF, AES key unwrap, the
+4-way and group key handshakes with replay counters and protection against
+key reinstallation, CCMP, scans, authentication, association and data frames
+to and from Ethernet. tools/tests/test_wpa.c checks it in make check. No card
+driver is built yet. QEMU has no Wi-Fi card, so none of the card part could
+be tested the way the wired drivers are; see "Testing".
+
+The Toshiba Satellite L655 this project is tried on has a Broadcom BCM4313
+(PCI 14E4:4727, 802.11n 1x1, 2.4 GHz). It is a "soft MAC" card: the driver
+loads Broadcom's microcode (bcm43xx-0.fw and bcm43xx_hdr-0.fw of
+linux-firmware, redistributable but not open) into the card's 802.11 core at
+every start and sets up the LCN radio with long tables (Linux brcmsmac). That
+is much more work than ath9k and cannot be tried without the card in the
+machine, so the order stays: ath9k first (a cheap AR9285 mini PCIe card fits
+the L655's slot), BCM4313 after it, with the firmware in /Drivers/FIRMWARE.
+A USB Wi-Fi stick is the other way for that laptop.
+
+Goal
+----
+
+A Ring 3 driver for one family of PCI Express Wi-Fi cards that joins open and
+WPA2-Personal (and later WPA3-Personal) networks. The TCP/IP stack in
+apps/net stays as it is: to the stack the card is one more Ethernet card.
+
+
+Which cards
+-----------
+
+Most laptop cards need firmware that the vendor loads into the card at every
+start (Intel iwlwifi, Realtek rtw88/rtw89, MediaTek mt76, Broadcom). The
+firmware files are binary blobs under their own licences. SYtem would have to
+ship them in /Drivers/FIRMWARE and keep them up to date.
+
+  First target: Qualcomm Atheros AR9280/AR9285/AR9462 (Linux ath9k).
+    + The full MAC runs in the driver; the card needs no firmware file.
+    + Its registers are documented by the open ath9k driver.
+    + Many second-hand laptops and PCIe adapters have one.
+    - It is old (802.11n, 2.4/5 GHz) and has no WPA3 offload; we do not need that.
+
+  Second target: Intel AX200/AX210 (iwlwifi).
+    + The most common card in current laptops.
+    - It needs firmware (iwlwifi-cc-a0-*.ucode) and the much larger
+      command-and-response interface to that firmware.
+
+USB dongles (ath9k_htc, mt7601u) would reuse the USB driver's bulk transfers.
+They are a later option, after USB mass storage (stage 7) proves bulk
+transfers on UHCI and xHCI.
+
+
+Where things run
+----------------
+
+  Kernel (src/drivers/nic_ath9k.c, a nic_model_t like nic_e1000):
+    - the descriptor rings and buffers of transmit and receive, in kernel
+      memory, as with e1000, virtio-net and RTL8168: the card writes memory
+      (DMA) and there is no IOMMU;
+    - the register filter: the driver may touch the PHY, radio and key-cache
+      registers; ring addresses, DMA engines and resets stay the kernel's;
+    - frames still cross as copies (NIC_SEND, NIC_RECEIVE), now 802.11 frames
+      with their radio header instead of Ethernet ones.
+
+  WIFI.DRV (Ring 3, ROLE=NETWORK, PCI=168C:002A and relatives):
+    - radio set-up, channel changes, scanning (probe requests, beacons);
+    - the 802.11 MAC: authentication and association, power save off at first;
+    - the supplicant: the WPA2 4-way handshake and group key updates (EAPOL),
+      and WPA3 SAE later;
+    - frames between 802.11 and the stack: an 802.11 data frame with LLC/SNAP
+      becomes an Ethernet frame (destination, source, EtherType) and back;
+    - the TCP/IP stack from apps/net through netdrv.c, unchanged, with
+      stack_link(true) once the keys are in place and stack_link(false) on
+      deauthentication. DHCP INIT-REBOOT and the new IPv6 DAD after a link
+      change (stage 6) are exactly what roaming between access points needs.
+
+Encryption: ath9k does CCMP (AES-CCM) in hardware once the keys are in its key
+cache. The driver writes the pairwise and group keys there through allowed
+registers. Software CCMP is a fallback for cards without it; src/crypto already
+has AES.
+
+
+Joining a network
+-----------------
+
+  1. Scan: active probe on 2.4 GHz channels 1-13 and passive listening on 5 GHz
+     (no transmitting where regulatory rules forbid it until a beacon is heard).
+     Keep SSID, BSSID, channel, signal and the RSN element of each network.
+  2. Open System authentication, then association with the RSN element chosen
+     (AKM PSK or SAE, cipher CCMP-128, management frame protection: optional
+     for WPA2, required for WPA3).
+  3. WPA2-Personal: PMK = PBKDF2-HMAC-SHA1(passphrase, SSID, 4096, 32). This is
+     the same PBKDF2 code as the accounts (stage 2), with SHA-1 added. Then the
+     4-way handshake: PTK = PRF-384, check the MIC of message 3, decrypt the
+     GTK (AES key wrap), and install the keys.
+  4. WPA3-Personal (later): SAE over the P-256 code that TLS already uses, with
+     hash-to-element (H2E) only. Anti-clogging tokens. No downgrade to PSK on a
+     network that offers SAE only.
+  5. Link up to the stack. Watch beacons. Re-key on group key messages. On
+     deauthentication or 10 lost beacons: link down, then scan again.
+
+Settings
+--------
+
+/Drivers/WIFI.CFG, one network per line, the newest first:
+
+    NETWORK=Home-5G PSK=<64 hex digits, the PMK> AUTO
+    NETWORK=Cafe OPEN
+
+The file stores the PMK and never the passphrase. The kernel lets only
+net typed at the system shell prompt and /GUI/Apps/Setup.bin write it, like
+NETWORK.CFG. Unlike NETWORK.CFG it is not readable by other programs either: a
+PMK lets anyone in range join the network. The driver reads it with its
+DRIVERS-folder rights.
+
+New commands: "net wifi" (scan and list), "net wifi join SSID" (asks for the
+passphrase with the hidden input that login uses), "net wifi forget SSID".
+Setup gets a Wi-Fi page. The taskbar network circle shows the signal.
+
+
+Security
+--------
+
+  - Frames from the air are hostile input, more than wired ones, because
+    anyone nearby can send them. Every 802.11 and EAPOL parser gets a fuzz
+    target in tools/fuzz (stage 8) before it runs on real air.
+  - Replay counters for EAPOL and CCMP are checked. The handshake answers
+    nothing it cannot verify. Message 1 retransmissions do not reinstall keys
+    (KRACK).
+  - The kernel still owns DMA. A buggy or compromised WIFI.DRV can send frames
+    but cannot reach kernel memory; it is a Ring 3 process like NET.DRV.
+  - Only the PMK is kept. Keys live only in WIFI.DRV and in the card's key cache,
+    and are cleared on disconnect.
+
+
+Testing
+-------
+
+  - Host tests (make check), like tools/tests/test_net.c:
+      - PBKDF2/PRF/MIC test vectors from IEEE 802.11 annex J;
+      - a 4-way handshake against recorded frames;
+      - SAE against the RFC 7664 and hostap test vectors;
+      - 802.11 to Ethernet conversion.
+  - QEMU cannot test the radio. Linux has mac80211_hwsim, but that simulates
+    Linux's own stack, not a PCI card. Tests can still check the parts around
+    the radio: the stack sees a link that comes and goes (stage 6 smoke does
+    this with virtio-net and QMP set_link).
+  - Real hardware: an AR9285/AR9462 PCIe card. Connect to a hostapd access
+    point configured for open, WPA2-PSK, WPA2+PMF and WPA3-SAE; then
+    fetch, IPv6 SLAAC, and roaming between two BSSIDs.
+
+
+Stages
+------
+
+  W1  nic_ath9k in the kernel: rings, register filter, receive of raw
+      frames (monitor mode) and a scan list in "net wifi".
+  W2  Open networks: authentication, association, 802.11 <-> Ethernet, link
+      to the stack. DHCP and IPv6 then work unchanged.
+  W3  WPA2-Personal with hardware CCMP, WIFI.CFG, "net wifi join".
+  W4  Setup page, taskbar signal, reconnect and roaming.
+  W5  WPA3-SAE and management frame protection; Intel AX2xx with firmware.

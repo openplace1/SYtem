@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="214.3 14.3 251.4 251.4"><title>Files</title><defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFE27A"/><stop offset="1" stop-color="#F29A00"/></linearGradient><linearGradient id="pk" x1="0" y1="0" x2="0.6" y2="1"><stop offset="0" stop-color="#FFE98F"/><stop offset="1" stop-color="#F5A400"/></linearGradient><linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient><clipPath id="cp"><rect x="230" y="30" width="220" height="220" rx="50"/></clipPath></defs>
+<rect x="230" y="30" width="220" height="220" rx="50" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<rect x="274" y="52" width="132" height="40" rx="6" fill="#fff" opacity="0.6"/>
+<rect x="260" y="62" width="160" height="46" rx="6" fill="#fff"/>
+<rect x="230" y="98" width="220" height="170" rx="26" fill="#B36B00" opacity="0.18" transform="translate(0 -3)"/>
+<rect x="230" y="98" width="220" height="170" rx="26" fill="url(#pk)"/>
+<rect x="230" y="98" width="220" height="170" rx="26" fill="none" stroke="#fff" stroke-opacity="0.5" stroke-width="1.5"/>
+<rect x="230" y="30" width="220" height="110" fill="url(#gl)"/>
+</g>
+<rect x="231" y="31" width="218" height="218" rx="49" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1"/>
+</svg>

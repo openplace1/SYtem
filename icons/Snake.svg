@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Snake</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8EEB9C"/><stop offset="1" stop-color="#1F8A3A"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><rect x="16" y="16" width="224" height="224" rx="51"/></clipPath>
+</defs>
+<rect x="16" y="16" width="224" height="224" rx="51" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<g transform="translate(0 4)" opacity="0.16"><path d="M64 180 H156 Q190 180 190 150 Q190 120 156 120 H100 Q66 120 66 90 Q66 62 100 62 H170" fill="none" stroke="#000" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/><circle cx="178" cy="62" r="18" fill="#000"/><circle cx="184" cy="58" r="4" fill="#1F8A3A"/></g>
+<path d="M64 180 H156 Q190 180 190 150 Q190 120 156 120 H100 Q66 120 66 90 Q66 62 100 62 H170" fill="none" stroke="#fff" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/><circle cx="178" cy="62" r="18" fill="#fff"/><circle cx="184" cy="58" r="4" fill="#1F8A3A"/>
+<rect x="16" y="16" width="224" height="112" fill="url(#gl)"/>
+</g>
+<rect x="17" y="17" width="222" height="222" rx="50" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>

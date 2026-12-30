@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Downloads</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#69DB7C"/><stop offset="1" stop-color="#23803A"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><rect x="16" y="16" width="224" height="224" rx="51"/></clipPath>
+</defs>
+<rect x="16" y="16" width="224" height="224" rx="51" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<g transform="translate(0 4)" opacity="0.16"><path d="M128 52 V146 M88 108 L128 148 L168 108" fill="none" stroke="#000" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/><path d="M60 168 V184 Q60 200 76 200 H180 Q196 200 196 184 V168" fill="none" stroke="#000" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path d="M128 52 V146 M88 108 L128 148 L168 108" fill="none" stroke="#fff" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/><path d="M60 168 V184 Q60 200 76 200 H180 Q196 200 196 184 V168" fill="none" stroke="#fff" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="16" width="224" height="112" fill="url(#gl)"/>
+</g>
+<rect x="17" y="17" width="222" height="222" rx="50" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>

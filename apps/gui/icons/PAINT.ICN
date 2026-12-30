@@ -1,0 +1,249 @@
+# Icons for the desktop. "icon NAME" starts one, "color K RRGGBB" gives the color of
+# the character K in its picture, and the rows of the picture follow between | marks,
+# a character for each pixel; spaces and characters without a color are clear.
+# These are the 16x16 tools of Paint, in the order of its toolbox.
+
+icon select
+color # 303848
+|                |
+|                |
+| # # # # # # ## |
+|                |
+| #            # |
+|                |
+| #            # |
+|                |
+| #            # |
+|                |
+| #            # |
+|                |
+| #            # |
+| # # # # # # #  |
+| #            # |
+|                |
+
+icon pencil
+color # E06070
+color a 8A5A10
+color b F2B233
+color c E8C9A0
+color d 303848
+|                |
+|           #    |
+|          ab#   |
+|         abbb#  |
+|        abbbbb# |
+|       abbbbba  |
+|      abbbbba   |
+|     abbbbba    |
+|    abbbbba     |
+|   abbbbba      |
+|  cbbbbba       |
+|  ccbbba        |
+|  cccba         |
+| ccccc          |
+| d              |
+|                |
+
+icon brush
+color # 8A5A2A
+color a 1E4E9A
+color b 2F81F7
+|              # |
+|             ###|
+|            ### |
+|           ###  |
+|           ##   |
+|          ###   |
+|         ###    |
+|        a##     |
+|       aba      |
+|     aabbba     |
+|    abbbba      |
+|   abbbba       |
+|   abbba        |
+|  abbba         |
+|  aaaa          |
+|                |
+
+icon eraser
+color # 8A3A50
+color a F4A0B8
+color b FFFFFF
+|                |
+|                |
+|         #      |
+|        #a#     |
+|       #aaa#    |
+|      #aaaaa#   |
+|     #aaaaaaa#  |
+|    #aaaaaaaaa# |
+|   #aaaaaaaaa#  |
+|  #b#aaaaaaa#   |
+| #bbb#aaaaa#    |
+|  #bbb#aaa#     |
+|   #bbb#a#      |
+|    #bbb#       |
+|     #b#        |
+|      #         |
+
+icon fill
+color # 303848
+color a D8DDE6
+color b 2F81F7
+|                |
+|    #           |
+|     # #        |
+|      #a#       |
+|     #a#a#      |
+|    #aaaaa#     |
+|   #aaaaaaa#    |
+|  #aaaaaaaaa#   |
+|   #aaaaaaaaab  |
+|    #aaaaaaa#bb |
+|     #aaaaa# bb |
+|      #aaa#  bbb|
+|       #a#   bbb|
+|        #    bbb|
+|                |
+|                |
+
+icon picker
+color # 303848
+color a 8C959F
+color b 2F81F7
+|                |
+|                |
+|          #     |
+|         ###    |
+|        #####   |
+|         #####  |
+|        aa##### |
+|       aaa ###  |
+|      aaa   #   |
+|     aaa        |
+|    aaa         |
+|   aaa          |
+|  aaa           |
+|  ba            |
+| b              |
+|                |
+
+icon spray
+color # 2F81F7
+color a 303848
+color b 8C959F
+|                |
+|  #  #          |
+|                |
+|    #   aaa     |
+| #      aaa     |
+|        aaa     |
+|   #  aaaaaaa   |
+| #    abbbbba   |
+|      abbbbba   |
+|      abbbbba   |
+|      abbbbba   |
+|      abbbbba   |
+|      abbbbba   |
+|      abbbbba   |
+|      abbbbba   |
+|      aaaaaaa   |
+
+icon text
+color # 303848
+|                |
+|       ###      |
+|       ###      |
+|      #####     |
+|      ## ##     |
+|     ### ###    |
+|     ##   ##    |
+|     ##   ##    |
+|    ##     ##   |
+|    ##     ##   |
+|    #########   |
+|   ###########  |
+|   ###     ###  |
+|  ###       ### |
+|  ###       ### |
+|                |
+
+icon line
+color # 303848
+|                |
+|                |
+|            #   |
+|           ###  |
+|          ###   |
+|         ###    |
+|        ###     |
+|       ###      |
+|      ###       |
+|     ###        |
+|    ###         |
+|   ###          |
+|  ###           |
+| ###            |
+|  #             |
+|                |
+
+icon rectangle
+color # 303848
+color a BFD7FF
+|                |
+|                |
+|                |
+| ############## |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| ############## |
+|                |
+|                |
+|                |
+
+icon ellipse
+color # 303848
+color a BFD7FF
+|                |
+|                |
+|     ######     |
+|    #aaaaaa#    |
+|   #aaaaaaaa#   |
+|  #aaaaaaaaaa#  |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+|  #aaaaaaaaaa#  |
+|   #aaaaaaaa#   |
+|    #aaaaaa#    |
+|     ######     |
+|                |
+|                |
+
+icon rounded
+color # 303848
+color a BFD7FF
+|                |
+|                |
+|                |
+|    ########    |
+|   #aaaaaaaa#   |
+|  #aaaaaaaaaa#  |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+| #aaaaaaaaaaaa# |
+|  #aaaaaaaaaa#  |
+|   #aaaaaaaa#   |
+|    ########    |
+|                |
+|                |
+|                |

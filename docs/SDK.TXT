@@ -1,0 +1,1540 @@
+SYtem SDK - widgets for desktop programs
+========================================
+
+Desktop programs are C files in apps/gui/apps of the source tree. They run in
+ring 3, draw into their own window and talk to the compositor with messages.
+The library in apps/gui/lib does the talking; ui.h adds ready widgets that look
+and work the same in every program: buttons, check boxes, radio buttons, text
+fields, lists, dropdowns, sliders, numbers, progress bars, tabs, group frames,
+menu bars, toolbars, status bars, scroll bars and canvases, plus the Open,
+Save and Color dialogs. /GUI/Apps/Controls.bin shows all of them; its source,
+apps/gui/apps/controls.c, is the longer example.
+
+A first program
+---------------
+
+    #include "ui.h"
+
+    APP_INFO = {.magic = APP_INFO_MAGIC, .flags = APP_INFO_WINDOW, .name = "Hello"};
+
+    static ui_widget_t widgets[8];
+    static char name[32];
+    static char greeting[48] = "Type your name.";
+    static ui_widget_t *answer;
+
+    static void greet(ui_widget_t *button)
+    {
+        (void)button;
+        text_append(text_append(greeting, "Hello, "), name);
+        ui_refresh(answer);
+    }
+
+    int app_entry(const app_api_t *api)
+    {
+        app_bind(api);
+        gui_spec_t spec = {.title = "Hello", .width = 320, .height = 140,
+                           .x = GUI_PLACE, .y = GUI_PLACE};
+        if (!gui_open(&spec))
+            return 1;
+        ui_begin(widgets, 8);
+        ui_field(16, 16, -16, name, sizeof(name), 0);
+        ui_button(-116, 56, 100, "Greet", greet)->flags |= UI_DEFAULT;
+        answer = ui_label(16, 100, -16, greeting);
+        ui_run(0);
+        return 0;
+    }
+
+Add the program to GUI_PROGRAMS in the Makefile with a gui_rule line like the
+others; it lands in /GUI/Apps, the Start menu and the desktop by itself.
+
+Places
+------
+
+Every widget has x, y, w and h in pixels of the window content. A negative x
+or y counts from the right or bottom edge. A width or height of 0 or less
+stretches the widget to that distance from the right or bottom edge. The
+widgets follow the window when it changes size; after changing x, y, w or h in
+the program, call ui_layout().
+
+Standard heights: UI_ROW (26) for buttons, fields, checks and dropdowns,
+UI_MENUBAR_HEIGHT (0: menus live in the title capsule), UI_TOOLBAR_HEIGHT (30),
+UI_STATUS_HEIGHT (32, the room under the floating status pill of UI_STATUS_PILL),
+UI_BAR_HEIGHT (26, the glass bar of tools) and UI_LIST_ROW (20) for list rows.
+
+Floating parts: widgets with UI_FLOAT float over the rest of the window. They
+are drawn after it (first the glass of ui_bar and ui_status, then what stands
+on it) and take the mouse before what is below; the wheel passes through glass.
+A change near glass draws it again whole, since its blur reads what is around
+it (gui_set_glass; the SDK names the glass of the main form by itself).
+ui_toolbar(tools, count, gaps) puts tools made with ui_tool on one glass bar:
+in a WINDOW_FULL window in the middle of the top row between the title capsule
+(with room for its open menus) and the buttons when it fits, else just below
+the row; in other windows at the top left. Bit i of gaps leaves a space after
+tool i; hidden tools leave the bar. ui_top_widget(widget) stands one widget,
+such as tabs, there instead. ui_top() says where the program's own things
+start below what floats at the top (GUI_TOP_ROW in a WINDOW_FULL window with
+the bar in the row), and ui_bottom() how much the floating status covers at the
+bottom; a resize handler places again what depends on them, as the bar moves
+between the row and below it with the width. A WINDOW_FULL window without
+either gives the whole top row to the title capsule. Content that scrolls, as
+Notepad's text, may run under the glass: the top row and the bar then show it
+blurred.
+
+Widgets
+-------
+
+ui_label(x, y, w, text)                    text; flags UI_MUTED, UI_BOLD,
+                                           UI_ALIGN_RIGHT, UI_ALIGN_CENTER,
+                                           UI_WRAP (set h for the lines)
+ui_button(x, y, w, text, action)           UI_DEFAULT: Enter presses it,
+                                           UI_CANCEL: Esc presses it
+ui_tool(x, y, icon, text, action)          a round 26x26 tool, lit under the
+                                           pointer; with UI_TOGGLE it shows in
+                                           the accent while value is not 0
+ui_check(x, y, w, text, checked, action)   value is 0 or 1
+ui_radio(x, y, w, text, group, id, chosen, action)
+                                           ui_radio_value(group) gives the id
+                                           of the chosen one
+ui_field(x, y, w, buffer, capacity, action)
+                                           one line of text with selection,
+                                           clipboard and a right-click menu;
+                                           UI_NUMBER takes digits only;
+                                           UI_BARE draws only the text, over
+                                           what the program painted below
+ui_list(x, y, w, h, items, count, action)  value is the chosen row; id is 1
+                                           when it was opened (Enter or a
+                                           double click); item() gives row
+                                           texts and draw() draws rows when
+                                           items is 0
+ui_dropdown(x, y, w, items, count, chosen, action)
+ui_slider(x, y, w, min, max, value, action)
+ui_spin(x, y, w, min, max, step, value, action)
+                                           a number; typed digits count when
+                                           the focus leaves or Enter is
+                                           pressed, Esc forgets them
+ui_progress(x, y, w, value)                min and max are 0 and 100 unless
+                                           changed; text is drawn on top
+ui_tabs(x, y, w, items, count, action)     a widget with page N shows only
+                                           while tab N is chosen (page 0:
+                                           always)
+ui_group(x, y, w, h, title)                a frame with a title
+ui_separator(x, y, w)
+ui_color(x, y, w, color, action)           opens the color dialog
+ui_canvas(x, y, w, h, paint, mouse)        drawn by paint(widget) with gfx_*
+                                           calls clipped to its area; mouse
+                                           hears UI_MOUSE_* events; key hears
+                                           keys when UI_FOCUSABLE is set;
+                                           UI_OPAQUE says paint covers every
+                                           pixel, so the window background is
+                                           not painted under it first (no
+                                           blank frame between the two)
+ui_scrollbar(x, y, w, h, scroll, horizontal, action)
+                                           moves a scroll_t of the program
+ui_menubar(menus, count, action)           value is the menu, id the item;
+                                           Alt+letter and F10 open menus; the
+                                           titles show in the title capsule
+ui_status(text)                            a glass pill floating at the
+                                           bottom; items and count add parts
+                                           on the right; empty, it hides
+ui_bar(x, y, w, h)                         a floating glass box (rounded by
+                                           half its height when low) for
+                                           floating widgets to stand on
+
+UI_NO_FOCUS keeps a widget from taking the keyboard focus, so clicking it
+leaves Enter and the other keys to the program, as on calculator keys.
+
+Every action is called after the user changed the widget, with the widget,
+so one function can serve many; use widget->id to tell them apart. Read and
+change value, text and the other fields directly, then call
+ui_refresh(widget). ui_set_value, ui_set_text, ui_enable, ui_show,
+ui_focus and ui_set_items change and redraw at once.
+
+Keyboard
+--------
+
+Tab and Shift+Tab move the focus; a group of radio buttons is one stop.
+Space presses buttons and checks, Enter presses the default button, Esc the
+cancel button, arrows change radios, lists, dropdowns, sliders, numbers and
+tabs. Keys the widgets leave go to the key handler given to ui_run, so
+shortcuts such as Ctrl+S belong there.
+
+Running
+-------
+
+ui_run(handlers) replaces gui_run. The handlers hear what the widgets do not
+take: keys, clicks outside widgets, drops, settings, ticks, close. A paint
+handler draws after the widgets.
+
+Clipboard
+---------
+
+ui_copy(text, length) puts text on the clipboard; text longer than one message
+goes through /GUI/CLIP.TXT. ui_paste(function) asks for the clipboard and
+calls the function with the text. Fields do this by themselves.
+
+Dialogs
+-------
+
+ui_open_file(title, "BMP", path, capacity) and ui_save_file(...) ask for a
+file; the extension limits the list (0 shows everything) and the path gives
+the start. Saving asks before replacing a file and adds the extension when
+the name has none. ui_pick_color(title, &color) asks for a color.
+
+Own dialogs: ui_dialog(title, width, height, widgets, capacity, build) opens a
+window above the program; build adds widgets with the usual calls, and an
+action ends it with ui_dialog_end(result). Esc and closing give -1.
+
+gui_alert, gui_confirm, gui_prompt and gui_menu from gui.h work as before.
+
+Drawing
+-------
+
+gfx_fill, gfx_frame, gfx_text, gfx_text_fit, gfx_blit and the other gfx_*
+calls draw into the window; gfx_draw_into(pixels, width, height) sends them
+into a picture of the program instead, as Paint does with its Text tool,
+until the window is drawn again (gfx_target(&width, &height) gives the pixels
+drawn into now, to go back to them or to mix pixels directly); colors come from theme-> so programs follow the
+theme chosen in Setup. gfx_soft_round(x, y, w, h, radius, color, alpha),
+gfx_soft_edge (the one pixel line just inside such a box) and gfx_soft_shadow
+(gfx_soft_shadow_behind leaves out the inside, for a box drawn over it next) draw smooth rounded shapes: edge pixels are mixed by how much of them the shape
+covers. Popups opened with WINDOW_ROUNDED get corners of POPUP_RADIUS that the
+compositor smooths the same way, with a soft shadow; programs draw their edge
+line with gfx_soft_edge(0, 0, width, height, POPUP_RADIUS, ...).
+
+The taskbar (WINDOW_PANEL) spans the screen edge, gui_panel_height() high, and
+is clear apart from its parts: the top byte of each of its pixels says how
+clear it is (0 solid, 255 clear, PANEL_CLEAR fills clear). The compositor
+blurs what is below partly clear pixels and mixes them over it, and the pointer
+passes through the clear ones. gui_panel_parts(width, &start, &search, &clock)
+and gui_panel_top(height) say where Start, the search and the clock part are,
+for popups that open above them; the clock part is PANEL_CLOCK_WIDTH wide at
+any resolution and the round speaker stands just left of it. Normal windows
+have corners of 10 pixels (square when maximized or snapped), which the
+compositor smooths over what is below. They have no title bar of their own:
+the compositor draws a 30 pixel top row and the border in the color of the
+program's own top row (the most common of seven pixels of its first row, read
+again when a present touches row 0), the title capsule (icon, name) at the left
+and the capsule of minimize, maximize and close at the right, with short
+animations. gui_set_menus(titles, count) names the window's menus (up to
+GUI_MENU_LIMIT, GUI_REQ_MENUS): a click on the title capsule opens it with the
+titles, and a chosen title comes back as GUI_EVT_APP_MENU to handlers.app_menu
+(index, x, y), where x and y (y < 0, above the content) say where the items go;
+gui_menu_opened(index or -1) says which menu is open and gui_menu_ask(index)
+opens one from the keys. After gui_menu returns -1, gui_menu_step is -1 or 1
+when Left or Right left it. ui_menubar does all of this. A window opened with
+WINDOW_FULL (as Browser) has no top row of its own and a border of one pixel
+(the outline): its content fills the frame, the edges still resize it, and the capsules float over its
+top GUI_TOP_ROW pixels as frosted glass made of the program's pixels below.
+The middle of that row, GUI_CENTER_HALF to each side of the centre, belongs
+to the program (the title capsule stops before it), so a program can put a
+control of its own there; gui_set_center(half) (GUI_REQ_CENTER) asks for more
+or less of it, 0 for none. The capsule of the buttons takes GUI_BUTTONS_WIDTH
+at the right and the title capsule GUI_CAPSULE_ICON with the icon alone: when
+its menus open and the room is short, the name gives way to them. gui_flags()
+gives the WINDOW_* flags the main window was opened with. WINDOW_GLASS makes
+a normal window's pixels work as the taskbar's do: their top byte says how
+clear they are, and the compositor shows what is below blurred (Terminal,
+while Setup's "Terminal windows of frosted glass" is on, TERMGLASS in
+SETUP.CFG). gfx_glass(x, y, w, h, radius) draws frosted glass inside a
+window: a rounded box over what is drawn already, blurred and tinted with the
+window color, with a soft shadow and a thin edge; gui_set_glass(areas, count)
+names such boxes (up to GUI_GLASS_LIMIT), so that a change within
+GUI_GLASS_MARGIN of one draws it again whole. Programs without the widgets
+(Files, Setup, Viewer) float their bars, cards and pills this way. gfx_soft_line(x0, y0,
+x1, y1, thick, color, alpha) draws a smooth line in 1/16 pixels. Draw lists
+(draw_list.h): gfx_record(list, flush) makes the drawing calls write commands
+into list instead of pixels (the target, clip and font still change at once);
+gfx_record_barrier, a full list and gfx_record(0, 0) send what was recorded to
+flush (or draw it with gfx_replay when flush is 0). Code that writes pixels of
+the target itself calls gfx_record_barrier first; pictures in memory given to
+gfx_record_stable are pointed at, others copied into the list. gfx_replay
+draws a list with the processor exactly as the calls would have. The GPU
+(gpu_draw.h): shared memory given to gfx_gpu_surface(start, bytes, shm) (and
+taken back with gfx_gpu_forget before it is unmapped) may be drawn by the GPU;
+gfx_fill and gfx_blit of at least 4096 visible pixels between such memory go
+to it when gfx_gpu() is true and GPU_INFO says it is faster at them, and
+gfx_stretch(x, y, w, h, source, sw, sh, stride, alpha, linear) stretches a
+picture only with the GPU (false: draw it yourself). They return when the
+pixels are in memory, so drawing with the processor goes on at once.
+gfx_gpu_draw(target, w, h, stride, ops, count) draws gpu_op_t rectangles into
+any such memory (gfx_gpu_source makes their sources), gfx_gpu_caps() is
+GPU_INFO's info[3]. gfx_gpu_choice_t decides per kind of work: use the GPU when
+gfx_gpu_choose(&choice) says so, then gfx_gpu_measured(&choice, gpu,
+gfx_cycles() - begin, pixels); after 16 tries of each the faster per pixel
+stays (and the system log names it). gfx_alpha_runs finds runs of one
+translucency joined into rectangles, as the compositor's frost does. ui_draw_icon draws a 16x16 ui_icon_t, and ui_icon_new,
+ui_icon_open, ui_icon_save, ui_icon_cut, ui_icon_copy, ui_icon_paste,
+ui_icon_undo, ui_icon_redo, ui_icon_find, ui_icon_up and ui_icon_folder_new
+are ready; they come from /GUI/Icons/TOOLS.ICN when the first is drawn. A
+program reads its own icons from such a text file with ui_icons_read(path,
+names, icons, count), as Paint does with /GUI/Icons/PAINT.ICN:
+
+    icon brush
+    color # 303848
+    |   ##           |      <- 16 rows, a character for each pixel
+    ...
+
+Liquid glass (README: Wygląd szkła). The widgets of ui.h draw their buttons,
+toggled tools and slider knobs as lenses already, and draw_button_state does
+too, so a program that uses them looks like the rest of the desktop without
+a change. gfx_lens(x, y, w, h, radius, tint, amount, flags) lays a lens over
+what the window has drawn there: it bends that at the edge, tints it with
+tint by amount (0 to 256; more where text on it would be hard to read) and
+lights its top and bottom edge, more toward the pointer (the round ends at
+the sides do not shine). GFX_LENS_LARGE gives the wide band of panels,
+otherwise the thin one of buttons; GFX_LENS_CLEAR keeps the tint as given over
+a busy backdrop, for a lens whose text the program keeps readable itself;
+GFX_LENS_PRESS(amount) (0 to 256) makes it bulge under the pointer like a
+magnifier while it is held. Buttons act when they are let go over them, not
+when pressed: a program that draws its own does the same (remember what the
+press was on and act in release when the pointer is still over it), so a
+press slid off cancels. The SYStore program Glass Lab (/Store/GLASSLAB) is a
+bench to try all of it. It returns false when the quality is Simple or
+"Reduce transparency and motion" is on: the program then draws its plain
+shape, as ui.c does:
+
+    if (!gfx_lens(x, y, w, h, h / 2, theme->button, 205, 0))
+        gfx_soft_round(x, y, w, h, h / 2, theme->button, 255);
+
+Draw the text on the lens after it. ui_glass() returns the settings of the
+glass from Setup (quality, strength of the bend, dispersion, edge light,
+press_scale 0.95, elasticity 0.15, opaque when transparency is reduced);
+gfx_soft_blob(boxes, radii, count, smoothing, color, alpha) draws rounded boxes
+melted into one shape where they come within smoothing pixels (a smooth
+minimum), as a toggled tool flows to its neighbour. Panels and glass windows
+(WINDOW_PANEL, WINDOW_GLASS) have the compositor draw their lenses instead:
+while painting they name each part with gui_lens_add(x, y, w, h, radius,
+color, glass, flags, press) (up to GUI_LENS_LIMIT; color and glass are the
+color of its bare glass and how solid it is drawn). GUI_LENS_TONE asks the
+compositor to measure what is below: it sends GUI_EVT_TONE with
+GLASS_TONE_LIGHT or GLASS_TONE_DARK when that changes (with hysteresis), the
+library calls settings_tone, which takes the bar and menu colors of the Light
+or Dark theme (the accent stays), and paints the window again. That tone
+counts only with gui_settings.bar_colors == GUI_BAR_WALLPAPER
+(TASKBARCOLORS=WALLPAPER). With GUI_BAR_THEME, the default, theme's bar,
+task and menu colors follow the brightness of theme->window: a theme with
+light windows gets a light taskbar from its own panel, line, text and muted
+colors. GUI_BAR_DARK keeps them dark. settings_defaults(&out) gives the
+settings of a missing /GUI/SETUP.CFG without changing gui_settings.
+GUI_LENS_PRESSED with press makes a part bulge. Under GLASS=AUTO the
+compositor lowers the quality when frames take too long and tells every
+program with GUI_EVT_GLASS; the library keeps it in gui_glass_level and
+paints again.
+
+Themes, terminal colors and screen sizes come from /GUI/THEMES.CFG and
+/GUI/MODES.CFG when settings_load runs (gui_themes[gui_theme_count],
+gui_terminal_colors[gui_terminal_count], gui_resolutions); each list has one
+entry at least. gui_month_name(month, brief) and gui_day_name(day, brief) give
+the names of /GUI/DATES.CFG, and text_file_lines(path, line) calls line with
+each line of a text file, which is how the desktop reads its data files.
+More themes come from /GUI/Themes/NAME.CFG (one theme each, named after the
+file, after those of THEMES.CFG). gui_data_lines(path, line) is
+text_file_lines for such files: a missing one goes to the system log;
+gui_data_problem(path, problem) logs a line the reader does not understand
+with its number (text_line_number), and the program goes on with its
+defaults. gui_log(first, second, third) joins up to three parts into one
+log line.
+
+The Win shortcuts live in /GUI/KEYS.CFG (WIN+[SHIFT+][ALT+]KEY=WHAT, WHAT an
+action word or a program's path). shortcuts_load() fills
+gui_shortcuts[gui_shortcut_count] from the built-in table and the file;
+shortcut_find(key, mods) gives the one of a key, shortcut_name() its text
+(Win+Shift+S), and shortcuts_save() writes the list back (Setup does, then
+gui_notify_settings() makes the compositor read it again).
+
+Icon sets: gui_settings.icon_set (ICONSET=) names a folder of /GUI/Icons;
+gui_icon_path(path, "TOOLS.ICN") gives the set's file when it has one, else
+the one of /GUI/Icons. gui_icon_file() reads an .ICN file (an icon may come
+in several sizes, icon->size rows each) and gui_icon_draw(x, y, icon, size)
+draws one scaled to size. gfx_file_icon() takes folders and files from the
+set's FILES.ICN (folder, text, image, link, program, file).
+
+Downloads: gui_launch(GUI_DOWNLOADS, url) hands an address to the Downloads
+window (one runs; a second start passes the address to it and ends). It gets the
+file in 256 KiB pieces with Range into /Downloads and keeps its list in
+/GUI/DOWNLOADS.CFG.
+
+Screen recordings (.svr): svr_encode(before, now, pixels, out, capacity)
+writes the changes between two frames of 0x00RRGGBB pixels (before 0: all),
+svr_decode(data, size, frame, pixels) applies them, svr_header() reads the
+32-byte header into svr_info_t. gui_record() starts or stops a recording from
+a /GUI/Core program and gui_recording() tells whether one runs.
+
+System sounds: /GUI/SOUNDS.CFG (ON=YES|NO, VOLUME=0..100, EVENT=FILE|none
+for the events start, lock, unlock, notification, error and screenshot)
+fills gui_sounds with sounds_load(); sounds_save() writes it back and
+sound_event_path(event, path) gives the WAV file of an event. A program
+plays one with gui_launch(GUI_CHIME, "EVENT test"); without "test" Chime.bin
+plays only when the sounds are on.
+
+ELF programs
+------------
+
+Besides SYB4 files, SYtem runs static 64-bit ELF executables (x86-64, ET_EXEC).
+The kernel looks at the content, not the name: a file that starts with 0x7F
+"ELF" is an ELF program whatever its extension. ELF programs always run at app
+level (Ring 3), in text mode and on the desktop; there is no 2 MiB limit.
+
+    #include "runtime.h"
+    #include "console.h"
+
+    int main(int argc, char **argv)
+    {
+        for (int i = 0; i < argc; ++i)
+        {
+            console_print(argv[i]);
+            console_putc('\n');
+        }
+        return 0;
+    }
+
+Build it with the SDK's start code and plain ld, which puts the code at
+0x00400000 and keeps it read-only:
+
+    gcc -m64 -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
+        -mcmodel=small -Isrc/include -Iapps -c hello.c
+    ld -m elf_x86_64 -static -nostdlib -o HELLO.ELF build/apps/elf_start.o \
+        hello.o build/apps/user_api.o build/apps/runtime.o
+
+SSE and SSE2 are part of x86-64 and programs may use them: the kernel keeps the
+FPU and SSE registers of every process (FXSAVE). Every address of a program
+lies below 4 GiB, so -mcmodel=small fits. 32-bit (i386) ELF files and the old
+SYB1, SYB2 and SYB3 programs are refused with a message that says so.
+
+elf_start.o calls main(argc, argv); app_api and everything in this SDK work as
+in app_entry. apps/tests/elftest.c is the longer example. Without the SDK the
+program starts at its entry point with the usual System V x86-64 stack (8-byte
+words): argc, the argv pointers, NULL, an empty environment and the auxiliary
+vector.
+
+Memory: segments may lie anywhere from 0x00400000 to 0x2FEF8000. Pages get the
+rights of their segment: code (PF_X) is read-only and executable, data is not
+executable; writing to code stops the program. The heap starts after the last
+segment and grows with app_api->brk(end) up to 384 MiB; brk(0) tells the
+current end, and lowering it gives the pages back. The stack (1 MiB, below
+0x30000000) grows when used and has unmapped guard pages below it, so a stack
+overflow stops the program with "Stack overflow". Neither the stack, the heap
+nor shared memory can be executed (NX): a program cannot run code it wrote
+there. ASLR: each start moves the stack down by a random 0-64 MiB and starts the
+heap a random 0-16 MiB after the last segment, so never keep their addresses
+between starts; brk(0) tells where the heap begins. ASLR=0 in
+/System/SECURITY.CFG turns this off for debugging. SYB (.BIN) programs load at
+the address of their header; the pages of their file stay executable, the rest
+of their window does not.
+
+Memory maps and fork (API version 15; check app_api->version >= 15):
+
+    uint8_t *buffer = (uint8_t *)app_api->mmap(0, 4 * 1024 * 1024, MMAP_WRITE, 0, 0);
+    if (buffer)                 /* zeroed pages that come when first touched */
+        ...;
+    app_api->munmap((uintptr_t)buffer, 4 * 1024 * 1024);
+    const uint8_t *file = (const uint8_t *)app_api->mmap(0, size, 0, "/Docs/Guide.txt", 0);
+
+mmap(address, size, flags, path, offset) returns the address of whole pages or
+0. Maps lie between 0x30001000 and 0x3FFFF000 (with ASLR from a random place up
+to 16 MiB higher), at most 16 of them, each with an unmapped guard page after
+it. MMAP_WRITE makes the pages writable; MMAP_FIXED takes address exactly (page
+aligned, free, inside that area). Maps are never executable. With a path the map
+is a private copy of the file from offset (a multiple of 4096) on, read when the
+map is made: later changes to the file do not show and writes to the map stay in
+memory; the rest of the map past the end of the file is zeroed. munmap(address,
+size) removes whole pages, also from the middle of a map (0, or PROCESS_INVALID
+for memory that is not a map). The kernel accepts map pages as buffers of every
+system call.
+
+process_fork() makes a copy of the calling program: the child returns from the
+same call with 0, the parent gets the child's pid and waits for it with wait.
+The child gets every page, the heap, the stack, maps, environment, working
+folder and console of the parent; their pages are shared copy-on-write, so a
+write by either side (or by the kernel into a system call buffer) copies only
+that page. The child runs in the background with no tickets. kl programs,
+drivers, the desktop's own programs, the shell and programs that use shared
+memory get PROCESS_NO_FORK; PROCESS_NO_MEMORY when memory is short. There is no
+exec: the child starts another program with spawn. apps/tests/maptest.c is the
+example. ps counts a shared page in both processes.
+
+Memory pressure: blocks read from disks stay in free memory as a disk cache
+(up to 16 MiB, only while more than a quarter of RAM is free); memory_info and
+mem count them as free, because the kernel gives them back before it refuses a
+page or a new program. When even that is not enough and less than 1/16 of RAM
+(at least 4 MiB) is free, the kernel prints "Memory is low: N KiB free." and
+sends the desktop's compositor a kernel_memory_t (KERNEL_MSG_MEMORY, free_kib,
+total_kib) at most every 10 seconds; the desktop shows it as a notification.
+There is no swap file: a program that touches a page no memory is left for is
+stopped ("Out of memory"), the rest of the system keeps running. Programs that
+can cope should leave room: heap_alloc stops 4 MiB before the end of memory.
+
+Processors (API version 16; check app_api->version >= 16):
+
+    cpu_info_t info;
+    int32_t count = app_api->cpu(CPU_INFO, 0, (uintptr_t)&info); /* processors that run */
+    int32_t here = app_api->cpu(CPU_CURRENT, 0, 0);
+    app_api->cpu(CPU_SET_AFFINITY, 0, 1u << 1);    /* only processor 1 from now on */
+    uint32_t mask = (uint32_t)app_api->cpu(CPU_GET_AFFINITY, pid, 0);
+
+Programs run on every processor the kernel started (SMP=1 in BOOT.CFG, the
+default; SMP=0 or the boot option nosmp keeps one). cpu(CPU_INFO, index, info)
+fills index, apic_id, idle, pid (the process it runs), switches and idle_ms and
+returns the number of processors, PROCESS_INVALID for an index past them or a
+buffer outside the program. CPU_SET_AFFINITY (pid, 0 for the caller) sets a
+mask of processors (bit n: processor n); a process moves when its time slice
+ends, the caller at once. A mask of none or of processors that do not run is
+PROCESS_INVALID, another process follows the rules of kill (PROCESS_DENIED),
+and drivers, kl programs and the desktop's own programs always stay on
+processor 0 (PROCESS_DENIED). Children inherit the mask. Nothing in the API
+changes for one processor: programs that share memory still need their own
+locks (atomic operations, __atomic_* builtins) because two of them may now run
+at the same time. The kernel itself runs one processor at a time (one lock);
+apps/tests/smptest.c is the example.
+
+System log (API version 18; src/include/log_api.h):
+
+    app_api->log(LOG_ADD, (uintptr_t)"Something to note", 0);
+    char text[LOG_CAPACITY];
+    int32_t size = app_api->log(LOG_READ, (uintptr_t)text, sizeof(text));
+
+The kernel puts "YYYY-MM-DD HH:MM:SS NAME: " before a line (NAME is the
+program's file name without .BIN, so no program writes as another), makes
+control characters spaces and keeps up to LOG_LINE_LIMIT characters. A text
+already logged since the start is not logged again. The log keeps the newest
+16 KiB, is written to /SYSTEM/LOG.TXT after each line and comes back from it
+at the next start; LOG_READ gives the newest lines that fit. The log command
+and Setup > System > Log show it.
+
+Screens (API version 20; gui_api.h): with one desktop over two screens
+(Setup > Screen > Second screen > Extend the desktop, or SCREENSIM=WxH in
+BOOT.CFG in QEMU) gui_info gives the size of the first screen and gui_screens
+the whole desktop with each screen's place in it:
+
+    gui_screens_t screens;
+    if (app_api->version >= 20)
+        app_api->gui_screens(&screens); /* width, height, count, screens[GUI_SCREENS_LIMIT] */
+
+A notification (any GUI program, apps/gui/lib/gui.h): gui_notify(title, text,
+path) shows it at the corner of the screen and keeps it in the list of
+notices; a click on it opens path (gui_open_path) when it is not 0.
+
+Drawing with the GPU (API version 19; src/include/gpu_draw.h):
+
+    uint32_t info[4];
+    if (app_api->version >= 19 && app_api->gpu(GPU_INFO, (uintptr_t)info, 0) == 0 && info[0])
+    {
+        static gpu_draw_t request; /* target, count, ops[GPU_DRAW_OPS] */
+        request.target = (gpu_surface_t){shm, 0, width * 4, width, height};
+        request.count = 1;
+        request.ops[0] = (gpu_op_t){.mode = GPU_COPY, .solid = 1, .color = 0xFF336699,
+                                    .x = 10, .y = 10, .w = 200, .h = 100,
+                                    .cx = 0, .cy = 0, .cw = width, .ch = height};
+        int32_t result = app_api->gpu(GPU_DRAW, (uintptr_t)&request, 0);
+    }
+
+Surfaces are shared memory the program has mapped (shm id, byte offset of the
+first pixel, pitch, width, height; offset and pitch multiples of 4); the
+target must be one it may write. Each rectangle stretches (sx, sy, sw, sh) of
+its source over (x, y, w, h) of the target, only inside its clip (cx, cy, cw,
+ch): GPU_COPY, GPU_OVER (own alpha), GPU_PREMUL (premultiplied) or GPU_FADE
+(alpha for all), GPU_TINT (times color) or GPU_INVERT (target times the
+inverse of the source; info[3] has GPU_HAS_TINT and GPU_HAS_INVERT when their
+check passed), linear for bilinear filtering, solid for one colour. The call
+returns when the pixels are in memory: 0, PROCESS_NO_GPU (no such GPU, as in
+QEMU, or it failed: draw with the processor), PROCESS_INVALID or
+PROCESS_DENIED. info[1] and info[2] are the KiB and surfaces the kernel keeps
+mapped, info[3] GPU_FASTER_COPIES and GPU_FASTER_FILLS when it measured the GPU
+faster than the processor at plain copies and fills in RAM, GPU_EVERYTHING when
+GPU.CFG says DRAW=ALL (give it all it can draw, as a test). The gfx library
+does this for programs (gfx_gpu_surface above).
+
+Power (API version 17; check app_api->version >= 17; src/include/power_api.h):
+
+    power_status_t status;
+    if (app_api->power(POWER_STATUS, (uintptr_t)&status) == 0 &&
+        (status.flags & POWER_BATTERY) && status.percent != POWER_UNKNOWN)
+        ... status.percent, status.minutes (to empty or full), status.model ...
+    int32_t slept = app_api->power(POWER_SUSPEND, 0); /* 0 after the wake-up */
+
+POWER_STATUS is for every program: the kernel's AML interpreter reads the
+batteries (_BIX/_BIF, _BST) and the AC adapter (_PSR) again after a Notify or
+5 s after the last time. Values it does not know are POWER_UNKNOWN; when a
+method fails POWER_FAILED is set and message says why. POWER_SUSPEND sleeps
+(S3) and returns after the wake-up; it needs S3=1 in BOOT.CFG and the same
+right as halt (the system shell, POWER.BIN, the desktop's session leader):
+other programs get PROCESS_DENIED, and PROCESS_NO_SLEEP means sleep is off or
+not possible now (several processors, SATA or NVMe disks, a firmware display).
+A buffer outside the program or an unknown operation is PROCESS_INVALID.
+The desktop's session leader gets a kernel_power_t (KERNEL_MSG_POWER) when the
+power button is pressed, with action KERNEL_POWER_OFF or KERNEL_POWER_SUSPEND
+(POWERBUTTON= in BOOT.CFG); the compositor gets KERNEL_POWER_AWAKE after S3 and
+draws the whole screen again.
+
+Addresses: keep them in pointers or uintptr_t, never in uint32_t. shm_create,
+shm_map and brk take and give uintptr_t, and video_info_t.framebuffer is one.
+System calls take 32-bit arguments (int 0x80, rax and rbx, rcx, rdx, rsi, rdi),
+which is enough because programs live below 4 GiB (docs/PORT64.TXT).
+heap_alloc gives memory aligned to 16 bytes. setjmp and longjmp: the JS engine
+has its own pair (apps/js/jump.h); GCC's __builtin_setjmp lost values that live
+across it on x86-64.
+
+Name and icon: put an app_info_t in a section named .app_info, as
+apps/tests/elftest.c does; the desktop and elfinfo read it from there. With
+APP_INFO_WINDOW in flags the program opens its own windows; otherwise it gets
+a console window.
+
+Not supported, each with its own message: 64-bit files, dynamic linking
+(an interpreter or shared libraries; link with -static), thread-local
+storage and position-independent executables (link with -no-pie). The
+elfinfo command shows the segments of a file and whether SYtem runs it.
+
+Drivers
+-------
+
+A driver is an ELF program in /Drivers that /Drivers/DRIVERS.CFG names, one
+line each:
+
+    RTC=/Drivers/RTC.DRV PORTS=70-71 IRQ=8 ROLE=CLOCK
+    PS2=/Drivers/PS2.DRV PORTS=60 IRQ=1,12 ROLE=INPUT
+    NET=/Drivers/E1000.DRV PCI=8086:100E ROLE=NETWORK
+    SOUND=/Drivers/AC97.DRV PCI=8086:2415 ROLE=SOUND
+    CD=/Drivers/CD.DRV ROLE=CD
+    USB=/Drivers/USB.DRV ROLE=USB
+    DRVTEST=/Drivers/DRVTEST.DRV PORTS=80 MANUAL
+
+PORTS takes up to 8 hexadecimal ports or ranges, IRQ numbers from 1 to 15,
+PCI the vendor and device numbers of a PCI card, whose IRQ comes with it,
+ROLE CLOCK, INPUT, NETWORK, SOUND, CD, USB or NONE; MANUAL drivers start only with driver
+start. The
+kernel starts the others after the shell. Ports, IRQs and roles belong to one
+driver each, and the kernel keeps its own (interrupt and DMA controllers,
+timer, port 64 of the keyboard controller, reset, PCI, disks, display, COM1,
+the VMware mouse port, and IRQ 0, 2, 4, 14 and 15). Ports 70-71 go only to
+the CLOCK driver, port 60 and IRQ 1 and 12 only to the INPUT driver. Two
+PCI drivers may share an IRQ line: each gets every interrupt of the line, and
+the kernel unmasks it when all of them have called irq_enable.
+
+A driver runs in Ring 3. Its ports are open only while it has the processor;
+any other port, cli or kernel memory stops it. Its interrupt arrives as a
+message from the kernel (sender 0) and the line stays masked until the driver
+has served the device:
+
+    for (;;)
+    {
+        static uint8_t message[MSG_SIZE_LIMIT];
+        uint32_t sender = 0;
+        int32_t size = app_api->msg_receive(message, sizeof(message), &sender, MSG_WAIT);
+        const kernel_irq_t *irq = (const kernel_irq_t *)message;
+        if (size == sizeof(kernel_irq_t) && !sender && irq->type == KERNEL_MSG_IRQ)
+        {
+            /* talk to the device with inb and outb from io.h */
+            app_api->irq_enable(irq->irq);
+        }
+    }
+
+Call irq_enable once at the start too: lines begin masked. driver_publish
+hands the kernel what a device tells: DRIVER_PUBLISH_CLOCK with an
+rtc_time_t sets the time for rtc_read, DRIVER_PUBLISH_KEYS scan codes and
+DRIVER_PUBLISH_MOUSE a driver_mouse_t come from the INPUT driver. Hardware
+that could do more than a driver needs stays with the kernel, which runs
+checked requests for it: driver_device(DRIVER_DEVICE_PS2_COMMAND, ...) sends
+only the controller commands ps2.h lists, and DRIVER_DEVICE_VMMOUSE only the
+mouse commands of the VMware port. A driver stopped by a fault starts again
+after 250 ms, at most 3 times a minute; driver_info tells it how many
+restarts it had. driver_control also takes DRIVER_AUTOSTART and
+DRIVER_MANUAL, which rewrite the MANUAL word of the driver's line in
+DRIVERS.CFG; the driver command at the system shell prompt and
+/GUI/Apps/Drivers.bin may call it. DRIVER_INSTALL and DRIVER_REMOVE take the
+ID of a driver of SYStore's repository, /Store/Drivers/ID/DRIVER.CFG: the
+kernel copies its File= to /Drivers, writes its Line= entries into
+DRIVERS.CFG and starts them, or stops them and takes them away, and records
+them in /Drivers/STORE.CFG. Lines must start that file and may not name RTC,
+PS2, CD, USB or DRVTEST. SYStore may call these two when an administrator
+started it.
+
+ROLE=SOUND drivers of HD Audio cards (HDA.DRV) send codec verbs through
+DRIVER_DEVICE_SOUND_MIXER_READ: the value is the 32-bit verb (codec, node,
+verb, payload; HDA_VERB and HDA_VERB16 of src/include/hda.h) and the answer
+the codec's response. The stream is the kernel's: HDA_STREAM_CONTROL,
+HDA_STREAM_STATUS, HDA_STREAM_POSITION, HDA_CODECS and HDA_INTERRUPTS are virtual
+registers of DRIVER_DEVICE_SOUND_READ/WRITE, and the buffers are filled with
+DRIVER_DEVICE_SOUND_FILL as for AC'97. app_api->device_info(index, &info) (API
+version 12) lists the PCI cards, the drives and the USB devices as device_info_t, with
+the driver that serves each one.
+
+A ROLE=CD driver (apps/drivers/cd.c) reads discs for the /CD folder. It asks
+DRIVER_DEVICE_CD_INFO for the ATAPI drives and sends SCSI packets that read
+with DRIVER_DEVICE_CD_PACKET (driver_cd_packet_t; the answer goes straight
+into its buffer). The kernel forwards each request of a program for a path in
+/CD as a kernel_cd_t message (DRIVER_CD_STAT, DRIVER_CD_LIST, DRIVER_CD_READ)
+and waits; the driver answers with DRIVER_PUBLISH_CD: a driver_cd_answer_t,
+then fat32_entry_t entries or the bytes read, up to 64 KiB. Programs need
+nothing new: the file calls take /CD paths and refuse to change them.
+
+A ROLE=USB driver (apps/drivers/usb.c) serves the UHCI, EHCI and xHCI controllers,
+which the kernel finds on PCI and starts before the driver. The kernel keeps
+their frame lists, queue heads, rings, device contexts and buffers, so the
+driver never gives a controller an address: DRIVER_DEVICE_USB_INFO tells the
+number of root ports (two on each UHCI controller, then those of the xHCI
+ones, then those of EHCI), DRIVER_DEVICE_USB_PORT reads, resets, disables or
+clears one and answers its bus (UHCI 0-3, xHCI 4-7, EHCI 8-11) and its number
+there (an EHCI port with a slower device hands it to the companion UHCI
+controller during the reset and then reads as empty), DRIVER_DEVICE_USB_CONTROL runs a control transfer
+(driver_usb_control_t, up to 1 KiB of data copied to or from its buffer),
+and DRIVER_DEVICE_USB_PIPE_OPEN, _READ and _CLOSE poll an interrupt IN
+endpoint every frame (up to 8 pipes on each controller, 64-byte reports).
+The driver may publish keys and mouse moves like the INPUT driver, and
+DRIVER_PUBLISH_USB with the driver_usb_device_t of the devices attached,
+which device_info lists as DEVICE_USB (bus: controller, slot: root port,
+function: address, sectors: hub port or 0).
+
+xHCI addresses devices itself, so on buses 4-7 the driver also says what
+happens to them: DRIVER_DEVICE_USB_ATTACH (driver_usb_attach_t: root port,
+speed, the hub and its port, the route string) before it talks to a new
+device at address 0, DRIVER_DEVICE_USB_DETACH when one is gone, and
+DRIVER_DEVICE_USB_HUB with the port count and TT think time of a hub before
+the devices on it. SET_ADDRESS still goes as a control transfer: the kernel
+keeps the driver's number and maps it to the controller's slot. EHCI needs
+ATTACH too: from the hub and its port the kernel finds the Transaction
+Translator that reaches a full- or low-speed device behind a USB 2.0 hub and
+sends split transactions there. UHCI takes these requests and has nothing to
+do. DRIVER_DEVICE_USB_BULK moves up to
+64 KiB on a bulk endpoint (xHCI only), and DRIVER_DEVICE_USB_STORAGE hands
+a configured bulk-only SCSI device to the kernel, which makes it disk 12 or
+13 and mounts its volumes (result[0] disk, result[1] the first letter,
+result[2] sectors); after that the kernel sends the SCSI commands itself.
+apps/drivers/rtc.c and apps/drivers/ps2.c are the examples
+and apps/drivers/drvtest.c tries what drivers may not do. Build them like ELF
+programs; the Makefile names them in DRIVERS.
+
+A network card writes memory by itself (DMA), so its descriptor rings and
+buffers stay in the kernel. The NETWORK driver asks for DRIVER_DEVICE_NIC_INFO
+(card and IRQ), reads and writes the registers e1000.h names with
+DRIVER_DEVICE_NIC_READ and DRIVER_DEVICE_NIC_WRITE (the ring registers, reset,
+the buffer layout and EEPROM writes are refused) and passes frames as copies:
+DRIVER_DEVICE_NIC_SEND takes an Ethernet frame of 14 to 1518 bytes without
+its checksum, DRIVER_DEVICE_NIC_RECEIVE fills a buffer of DRIVER_FRAME_LIMIT
+bytes and returns the length in result[0], 0 when no frame waits.
+apps/drivers/e1000.c is the example.
+
+The kernel knows three cards (src/include/nic_model.h): the Intel 82540EM
+(e1000.h), virtio-net through its legacy I/O interface (virtio_net.h: the
+driver may read the feature bits, the interrupt status and the MAC and link
+state, and write nothing) and the Realtek RTL8168/8111 (rtl8168.h: the MAC
+filter, multicast, the interrupt registers and the receive configuration
+within the default bits). The same request types serve all three; register
+numbers are the card's own. apps/drivers/netdrv.c holds what the three Ring 3
+drivers share (start, receive loop, interrupts, the stack) and each driver
+fills a netdrv_card_t (virtio.c is the shortest). One network card is attached
+at a time.
+
+A sound card reads memory by itself too, so the SOUND driver (API version 11)
+never gives it an address. DRIVER_DEVICE_SOUND_INFO tells the AC'97 card and
+its IRQ; DRIVER_DEVICE_SOUND_MIXER_READ/_WRITE reach the codec's mixer and
+DRIVER_DEVICE_SOUND_READ/_WRITE the bus master (ac97.h names the registers;
+the descriptor list address, the box reset, LVI past 31 and the recording
+boxes are refused). The kernel owns the descriptor list and 32 buffers of
+AC97_PERIOD_BYTES (20 ms of 48 kHz stereo), each with an interrupt:
+DRIVER_DEVICE_SOUND_FILL copies one period into buffer n and
+DRIVER_DEVICE_SOUND_RESET stops and rewinds the output. apps/drivers/ac97.c is
+the example.
+
+The DISPLAY role (igd.h, Intel Ironlake graphics) gets DRIVER_DEVICE_GPU_INFO
+(page 0: ids, aperture and stolen memory; page 1: the firmware's framebuffer;
+page 2: the acceleration; page 3: RAM for the GPU; page 4: the 3D pipeline;
+pages 5 and 6: drawing for programs),
+DRIVER_DEVICE_GPU_READ (any register of the first MiB) and
+DRIVER_DEVICE_GPU_WRITE (display, GMBUS and backlight registers only; the rings,
+the GTT and the fences are refused). DRIVER_DEVICE_GPU_RESIZE tells the kernel
+the firmware's framebuffer now shows another size; the compositor gets
+KERNEL_MSG_DISPLAY and opens the display again. DRIVER_DEVICE_GPU_FLIP with
+a = 1 allows page flipping: when the desktop opens the display, the kernel
+checks that the plane shows the framebuffer and that the GTT maps graphics
+memory (never RAM) for two more buffers behind it, then draws each frame into a
+buffer the screen does not show and flips at the vblank; the system log says
+whether it started. a = 3 also allows the 2D acceleration (gpu_ring.h): the
+kernel sets up the render engine's ring after the buffers, tests it and lets
+the GPU copy what a buffer missed; page 2 of DRIVER_DEVICE_GPU_INFO gives its
+state (0 not tried, 1 on, 2 off after a failure, 3 no room), the error, the
+self-test's MB/s and the GPU's share of copied pixels in percent; page 3 says
+whether the GPU reads RAM through the GTT (0 no, 1 uncached after clflush, 4
+snooped) with the probe's MB/s. a = 7 also starts the 3D pipeline (gpu_3d.h:
+rectangles copied, scaled, blended or faded by the kernel's own EU programs)
+and runs its self-test; page 4 gives its state (0 not tried, 1 works, 2 wrong
+pixels, 3 hung), the error, the fill MB/s and the failed check. Then the kernel
+tests and measures drawing for programs (gpu_draw.h): page 5 gives its state
+(0 not tried, 1 works, 2 no snooped RAM, 3 the GPU's writes not seen, 4 hung),
+the MB/s of copies in RAM by the GPU and by the processor and the requests
+drawn; page 6 the MB/s of fills by the GPU and by the processor, the KiB and
+the surfaces mapped. a = 15 also tells programs to give the GPU all it can
+draw, faster or not (GPU.CFG DRAW=ALL). The driver
+never writes the ring's registers. a = 0 stops all. Programs ask GPU.DRV for the
+backlight with gpu_api.h (GPU_MSG_BACKLIGHT_GET/SET); apps/drivers/gpu.c and
+gpu_core.c are the example.
+
+Network
+-------
+
+The network driver also runs the TCP/IP stack (apps/net). Programs send it
+requests from net_api.h with msg_send to the PID of the driver whose role is
+DRIVER_ROLE_NETWORK, and get one reply with the same type and id for each.
+apps/net/client.c does this; link it with apps/gui/lib/memory.c:
+
+    #include "net/client.h"
+
+    net_ping_t ping = {.header.type = NET_PING, .address = NET_ADDRESS(10, 0, 2, 2),
+                       .size = 56, .timeout_ms = 4000};
+    int32_t got = net_call(&ping, sizeof(ping), &ping, sizeof(ping), 6000);
+    if (got < 0)
+        app_api->print(net_error(got));
+
+NET_STATUS returns the address, gateway, DNS servers and counters,
+NET_RESOLVE turns a.b.c.d, a name from /Drivers/HOSTS or one the DNS servers
+know into addresses (net_resolve does it), NET_PING sends one ICMP echo and
+NET_NEIGHBOURS lists the ARP table. Errors are the NET_* codes; net_error
+gives their text. Addresses are uint32_t with the first number in the lowest
+byte, as NET_ADDRESS writes them. apps/net/ping.c, apps/net/host.c and
+apps/net/net.c are the examples.
+
+net_call drops the other messages that come while it waits, unless the program
+sets net_other_message: then each of them goes there. A desktop program either
+sends requests itself with msg_send and takes the replies in its message
+handler, checking that the sender is the driver (the Internet page of Setup,
+apps/gui/apps/setup.c), or keeps the messages with net_other_message and hands
+them to gui_dispatch once the call returns (Downloads, apps/gui/apps/downloads.c,
+so that Space pauses while a piece is on its way). apps/net/settings.c reads and rewrites
+/Drivers/NETWORK.CFG, which only net typed at the system shell prompt and
+/GUI/Apps/Setup.bin may save.
+
+TCP connections belong to the program that opens them; at most 8 at a time:
+
+    uint32_t socket;
+    if (net_tcp_open(address, 80, 10000, &socket) == 0)
+    {
+        net_tcp_send(socket, "GET / HTTP/1.0\r\n\r\n", 18);
+        char buffer[512];
+        int32_t got;
+        while ((got = net_tcp_receive(socket, buffer, sizeof(buffer), 30000)) > 0)
+            ...;                /* 0: the other side finished; < 0: a NET_* error */
+        net_tcp_close(socket); /* also after an error */
+    }
+
+A message carries up to NET_TCP_DATA_LIMIT (1000) bytes, so net_tcp_send
+splits longer data and net_tcp_receive returns at most that much at a time.
+Data not received yet waits in the driver, up to 32 KiB a connection.
+
+IPv6 came as new requests; the ones above stay IPv4 only, so programs built
+before keep working. Addresses of both families are net_ip_t (16 bytes in
+packet order, IPv4 as ::ffff:a.b.c.d):
+
+    NET_STATUS6    the IPv6 addresses with their state and lifetime, the router
+                   and the IPv6 DNS servers (net_status6_t)
+    NET_RESOLVE6   AAAA and A records of a name, up to 8 (net_resolve6_t)
+    NET_PING6      one ICMPv6 echo (net_ping6_t)
+    NET_TCP_OPEN6  up to 4 addresses tried as RFC 8305 asks: the next one
+                   250 ms after the one before, or at once when it failed; the
+                   first to connect wins and .connected says which
+                   (net_tcp_open6_t). The socket works with NET_TCP_SEND,
+                   NET_TCP_RECEIVE and NET_TCP_CLOSE as before.
+
+A driver from before IPv6 answers these NET_INVALID, and client.c then falls
+back to the IPv4 requests. The easy way is by name:
+
+    uint32_t socket;
+    net_ip_t connected;
+    if (net_tcp_connect("example.com", 80, 10000, &socket, &connected) == 0)
+        ...;    /* IPv6 and IPv4 addresses in turn, IPv6 first */
+
+net_tcp_connect also takes a.b.c.d and IPv6 addresses, with or without
+brackets. net_parse_ip and net_format_ip read and write addresses (RFC 5952:
+the short form), net_ip_from4 and net_ip_v4 convert IPv4 ones, and
+net_order_addresses puts a list of addresses in the order RFC 8305 asks.
+http.c connects through net_tcp_connect, so http://[fec0::2]:8000/ and names
+with AAAA records work in http_fetch and the browser.
+
+A program may also take connections (NET_TCP_LISTEN, NET_TCP_ACCEPT):
+
+    uint32_t listener, socket;
+    net_ip_t from;
+    uint16_t port;
+    if (net_tcp_listen(7070, NET_LISTEN_NEARBY, &listener) == 0)
+        while (net_tcp_accept(listener, 0, &socket, &from, &port) == 0)
+            ...;                /* send, receive and close as above */
+    net_tcp_close(listener);    /* or the program ends */
+
+One program listens on a port; up to 4 listeners run at once, and up to 4
+connections wait for net_tcp_accept on each (further SYNs get no answer, so
+the other side tries again). NET_LISTEN_NEARBY takes only computers of the
+local network, reached without a router; others get no answer at all. An
+accepted socket counts towards the 8 connections of a program.
+
+ELF programs may use apps/lib/heap.c (heap_alloc, heap_resize, heap_free and
+heap_shrink, which gives back the end of a block and leaves it in place, on
+top of brk; the heap does not grow into the last 4 MiB of free memory of the
+system, so allocations fail and return 0 before the kernel would have to stop
+the program for touching a page it cannot get), apps/lib/inflate.c (DEFLATE, gzip, zlib) and apps/net/http.c,
+which gets a whole HTTP answer with redirects, chunked transfers and gzip:
+
+    http_url_t url;
+    http_response_t answer;
+    if (http_parse_url("http://10.0.2.2:8000/a.txt", &url) &&
+        http_fetch(&url, 1024 * 1024, &answer, 0) == 0)
+    {
+        ... answer.status, answer.body, answer.body_size ...
+        http_free(&answer);
+    }
+
+apps/net/fetch.c is the example; the Makefile builds it with these files.
+A program that gets many files from one server keeps a session, which leaves
+the connection open between requests when the server allows it (HTTP
+keep-alive) and sends a request again on a new connection when the server
+has closed the old one meanwhile:
+
+    http_session_t session = {0};
+    http_session_fetch(&session, &url, limit, &answer, 0); /* as http_fetch */
+    ...
+    http_session_close(&session);
+
+http_session_send makes one exchange with any method, header lines of the
+program and a body (it adds Content-Length), and leaves redirects to the
+program; http_header_next goes through repeated headers such as Set-Cookie:
+
+    http_request_t request = {"POST", "Content-Type: text/plain\r\n",
+                              (const uint8_t *)"hello", 5};
+    http_session_send(&session, &url, &request, limit, &answer);
+    uint32_t at = 0;
+    while (http_header_next(&answer, "Set-Cookie", &at, value, sizeof(value)))
+        ...
+
+https:// addresses work the same way: http_open speaks TLS 1.3 over the
+connection with apps/tls (cryptography in src/crypto; HTTP_OBJECTS in the
+Makefile has both). TLS also works over any TCP connection of the program:
+
+    tls_t *tls;
+    int32_t got = tls_start(socket, "example.com", 10000, &tls);
+    if (got == 0)
+    {
+        tls_send(tls, request, size);
+        while ((got = tls_receive(tls, buffer, sizeof(buffer), 30000)) > 0)
+            ...;                /* 0: the server finished */
+    }
+    if (got < 0)
+        app_api->print(tls_error(got)); /* also the text of NET_* codes */
+    tls_close(tls);             /* also after an error; the socket stays open */
+    net_tcp_close(socket);
+
+The server's certificate must lead to a root in /Drivers/ROOTS.PEM, be valid
+now and name the host, or tls_start ends the connection: TLS_UNKNOWN_ISSUER,
+TLS_EXPIRED, TLS_WRONG_NAME and so on. Programs cannot write /Drivers, so
+they cannot add roots. SYtem speaks only TLS 1.3 with X25519, AES-GCM and
+ChaCha20-Poly1305, and checks ECDSA (P-256, P-384) and RSA (2048 to 4096
+bits) signatures; servers with only TLS 1.2 give TLS_NO_COMMON.
+
+Sound
+-----
+
+The sound driver mixes what programs play (sound_api.h). apps/sound/client.c
+does the messages; link $(SOUND_CLIENT_OBJECTS) of the Makefile with it:
+
+    #include "sound/client.h"
+
+    static sound_t sound;
+    if (sound_open(&sound, 22050, 1, 22050 / 2, "My game", 0) == 0)
+    {
+        uint32_t room = sound_space(&sound);            /* frames that fit now */
+        sound_write(&sound, samples, frames < room ? frames : room);
+        ...
+        while (sound_queued(&sound))                    /* not heard yet */
+            app_api->sleep(10);
+        sound_close(&sound, 0);
+    }
+
+A stream is a ring in shared memory with the driver: 16-bit samples, stereo
+interleaved, at 8 to 48 kHz; the driver resamples to 48 kHz. sound_played
+tells the time the listener has heard in frames of the stream, smoothed
+between the card's interrupts, so pictures can follow the sound;
+sound_pause, sound_flush and sound_volume (0 to 100) change the stream.
+The name groups the program's streams in the volume settings; an empty one
+takes the program's file name. sound_status lists the master volume and each
+program the settings know, sound_set changes them (SOUND_SET_MASTER, _MUTE,
+_APP_VOLUME, _APP_MUTE, _FORGET); the driver saves them in /GUI/SOUND.CFG.
+Errors are SOUND_* codes, sound_error gives their text; with no driver
+SOUND_NO_DRIVER comes back. A program may hold 4 streams; the driver closes
+the streams of programs that ended.
+
+Like net_call, the calls wait for the reply; the last argument receives the
+other messages that come meanwhile. Desktop programs pass gui_defer, which
+keeps them for the main loop; 0 drops them. apps/sound/volume.c,
+apps/gui/core/volume.c and the Sound page of Setup are the examples.
+
+Random bytes
+------------
+
+app_api->random(buffer, size) (API version 11) fills the buffer from the
+kernel's generator, which mixes the timing of interrupts into SHA-256 and
+ChaCha20. Use it for keys, nonces and anything that must not be guessed.
+
+ELF desktop programs and fonts
+------------------------------
+
+A desktop program may be an ELF file too, which has no 2 MiB limit and can
+use the heap, HTTP and TLS. /GUI/Apps/Browser.bin (apps/browser) is one: its
+APP_INFO with APP_INFO_WINDOW goes into the .app_info section, main(argc,
+argv) calls gui_open as in any desktop program, and it links the GUI library
+with the start code (BROWSER_OBJECTS and the rule for browser.bin in the
+Makefile). The first program above, with int main(int argc, char **argv) in
+place of app_entry and without app_bind, builds so:
+
+    gcc -m64 -ffreestanding -fno-pie -fno-stack-protector -mno-red-zone \
+        -mcmodel=small -Isrc/include -Iapps -Iapps/gui/lib -c app.c
+    ld -m elf_x86_64 -static -nostdlib -o APP.ELF build/apps/elf_start.o app.o \
+        build/apps/gui/lib/*.o build/apps/runtime.o build/apps/shell/path.o \
+        build/apps/user_api.o build/apps/elf_info.o
+
+The Browser's emoji come from /GUI/Fonts/EMOJI.DAT, made by tools/make_emoji.py from
+Noto Color Emoji: entries sorted by their code points (sequences without U+FE0F) with
+bearings and advance in pixels of the strike, then PNG pictures at half the strike (the
+script's comment has the layout). apps/browser/fonts.c reads it when the first emoji comes:
+font_next steps over a character or a whole emoji sequence, emoji_advance and emoji_render
+(engine.h) give its width and its picture scaled to the font size.
+
+Desktop text is UTF-8. gfx_text and the other gfx_text_* functions draw
+anti-aliased Inter at 13 pixels (line height FONT_HEIGHT, 16), each
+character as wide as the font makes it (TEXT_SANS). gfx_font(GFX_FONT_BOLD)
+switches to Inter SemiBold and gfx_font(GFX_FONT_MONO) to the monospaced
+cells of JetBrains Mono, 8x16 (FONT_WIDTH), for text in columns: consoles,
+Notepad, Viewer; gfx_font returns the mode before, to put back. Box lines and
+blocks (U+2500-U+259F), control pictures and bytes that are not UTF-8 come from
+the VGA font in a cell; an emoji (with its sequences, skin tones and flags) is
+a 16x16 color picture over two cells. Measure text with gfx_text_width, never
+as characters times FONT_WIDTH: text_char(text, count, &c) gives one character
+(its size in bytes, cells, width in pixels in the current font and kind),
+text_width_count measures bytes of text, text_bytes_of_width cuts text at a
+width, text_bytes_near finds the character boundary nearest to a position
+(for carets), text_wrap and gfx_text_lines break lines of a width in pixels,
+text_cells counts cells and text_bytes_of_cells cuts at a number of cells (for
+monospaced text), text_previous and text_next step over whole characters (a caret never
+stands inside an emoji), text_copy_whole copies without cutting a character,
+text_vga_code gives the code point of a VGA glyph and text_append_utf8 writes
+one. The pictures come from /GUI/Fonts/GLYPHS.DAT, which tools/make_glyphs.c
+(a host program built with HOST_CC from apps/lib's TrueType and PNG code) makes
+from JetBrains Mono, EMOJI.DAT and CJK.TTF (Droid Sans Fallback: Chinese,
+Japanese and Korean characters as TEXT_WIDE, two cells with 4-bit coverage),
+Inter and Inter SemiBold (the format is GLY4: per character an advance,
+offsets, size and coverages, kept within the 16 pixel line), and Inter and
+JetBrains Mono 2 to 5 times as large (characters these fonts lack come from Noto Sans,
+Noto Sans Bold and Noto Sans Mono) for Latin, Greek, Cyrillic and common
+signs, which gfx_text_scaled draws (other characters are scaled smoothly; large
+characters are scale times as wide as small ones); the compositor reads it into shared memory
+created with SHM_PUBLIC, which every process may map, read-only and not as a
+buffer of system calls, and GUI_EVT_CREATED.glyphs names it.
+
+Win+. (or Win+;) opens the emoji panel /GUI/Core/Emoji.bin for the window with
+the keys: groups and order from Unicode's emoji-test.txt (tools/emoji-test.txt,
+written to /GUI/EMOJI.TXT), a search of the English names and the last 36 used
+in /GUI/EMOJI.CFG. A chosen emoji reaches the window as GUI_EVT_TEXT (gui_text_t,
+UTF-8, at most GUI_TEXT_CAPACITY bytes); only the compositor's own programs may
+send GUI_REQ_TEXT. gui_handlers_t.text hears it; without that handler the
+window's key handler gets its ASCII bytes. In ui.c a UI_FIELD takes it at the
+caret and a canvas gets it through widget->typed. Window titles are UTF-8 of
+at most GUI_TITLE_CAPACITY (64) bytes.
+
+apps/lib/truetype.c reads TrueType fonts with glyf outlines, such as the Noto
+fonts in /GUI/Fonts, and draws anti-aliased glyphs. Sizes and positions are in
+1/64 pixel; there is no hinting, kerning or shaping:
+
+    tt_font_t *font = tt_open(data, size);  /* data stays while the font is open */
+    uint32_t glyph = tt_glyph(font, 0x0105); /* a with ogonek; 0 if missing */
+    const tt_picture_t *picture = tt_render(font, glyph, 16 * 64);
+    /* picture->alpha: width * height coverages from 0 to 255, row by row,
+       starting left pixels right of the pen and top pixels below the baseline */
+    pen += tt_advance(font, glyph, 16 * 64);
+
+apps/lib/picture.c decodes PNG (every color type and depth, with interlacing
+and transparency), JPEG (baseline and progressive, gray or YCbCr), GIF (the
+first frame) and WebP (apps/lib/webp.c: lossy VP8 key frames and lossless
+VP8L, with alpha, and the first frame of animations) into 0xAARRGGBB pixels on the heap, and scales pictures:
+smaller copies average the pixels they cover, larger ones mix the nearest two.
+
+    picture_t picture, half;
+    if (picture_decode(data, size, 2048 * 2048, &picture) == 0) /* most pixels */
+    {
+        if (picture_scale(&picture, picture.width / 2, picture.height / 2, &half) == 0)
+            ... half.pixels: half.width * half.height colors, row by row ...
+        picture_free(&half);    /* also when scaling failed */
+        picture_free(&picture);
+    }
+
+The errors are PICTURE_UNKNOWN (not PNG, JPEG, GIF or WebP), PICTURE_DAMAGED,
+PICTURE_TOO_BIG (more pixels than the limit; nothing is allocated then),
+PICTURE_NO_MEMORY and PICTURE_UNSUPPORTED (such as CMYK, 12-bit or arithmetic
+coded JPEG). picture_size gives the size from the header without decoding.
+Only 32-bit integer arithmetic is used.
+
+apps/lib/h264.c (with h264_mb.c, h264_pred.c and h264_tables.c) decodes H.264
+video: Constrained Baseline, Main and the High streams that use no 8x8
+transform and no scaling matrices, progressive 8-bit 4:2:0, with CAVLC or
+CABAC, P and B pictures, weighted prediction, many slices and up to 16
+references. Pictures come out in display order. apps/lib/mp4.c reads MP4
+files: the tracks of a moov box (H.264 with its avcC record, AAC with its
+AudioSpecificConfig, and the codec as in a MIME type, e.g. avc1.4d401f,
+mp4a.40.2), the samples of a whole file, and the samples of movie fragments.
+
+    h264_t *h = h264_open(1920 * 1088);           /* most pixels */
+    mp4_movie_t movie;
+    if (h && mp4_read_movie(&movie, moov, moov_size) == 0)
+    {
+        mp4_track_t *t = &movie.tracks[0];        /* t->kind == MP4_VIDEO */
+        uint32_t length_size;
+        h264_avcc(h, t->config, t->config_size, &length_size);
+        for (uint32_t i = 0; i < t->sample_count; ++i)
+        {
+            h264_sample(h, file + t->samples[i].offset, t->samples[i].size,
+                        length_size, (uint32_t)t->samples[i].pts);
+            h264_frame_t frame;
+            while (h264_next(h, &frame))
+                ... frame.y, frame.u, frame.v with frame.stride_y and
+                    frame.stride_c; frame.tag is the tag of its sample ...
+        }
+        h264_flush(h);                            /* the pictures still held */
+        mp4_free(&movie);
+    }
+    h264_close(h);
+
+apps/lib/aac.c (with aac_tables.c) decodes AAC-LC sound (mp4a.40.2; of
+HE-AAC its LC core at half the rate) in mono or stereo, in fixed point: M/S
+and intensity stereo, noise substitution, TNS, pulses, short windows and both
+window shapes. aac_config takes the AudioSpecificConfig of the MP4 track and
+aac_decode one sample (a raw_data_block) into AAC_FRAME (1024) 16-bit samples
+per channel, interleaved:
+
+    aac_t *a = aac_open();
+    if (a && aac_config(a, t->config, t->config_size) == AAC_OK)
+    {
+        int16_t pcm[AAC_FRAME * 2];       /* aac_channels(a) is 1 or 2 */
+        for (uint32_t i = 0; i < t->sample_count; ++i)
+            if (aac_decode(a, file + t->samples[i].offset, t->samples[i].size, pcm) == AAC_OK)
+                ... AAC_FRAME samples at aac_rate(a) Hz ...
+    }
+    aac_close(a);
+
+A damaged sample gives AAC_DAMAGED; aac_reset forgets the sound before, as
+after a seek. The first frame of an encoder is its delay, which the edit list
+of the MP4 file skips.
+
+Annex B streams go NAL by NAL to h264_nal. A fragment (moof and the mdat after
+it) goes to mp4_read_fragment, which calls a function for each sample with its
+offset from the moof. The errors are H264_DAMAGED (the picture is still given,
+with what could be decoded), H264_UNSUPPORTED, H264_NO_MEMORY and
+H264_TOO_BIG; MP4_DAMAGED, MP4_UNSUPPORTED and MP4_NO_MEMORY. make check
+compares every picture with ffmpeg on clips that libx264 makes in many modes
+(tools/check_video.sh; skipped without ffmpeg). The CABAC, CAVLC and
+deblocking tables come from openh264 (BSD 2-clause).
+
+apps/js is the JavaScript engine of the Browser (ES2020 and later, with its own
+software doubles and a mark-and-sweep collector); ELF programs may link it too
+($(JS_OBJECTS) in the Makefile, with -Iapps). js/js.h is all a program needs:
+
+    static void print(void *data, int level, const char *utf8, uint32_t length)
+    {
+        /* console.log and friends; level 0 log, 1 info, 2 warn, 3 error, 4 debug */
+    }
+    static uint32_t clock(void *data) { return app_api->milliseconds(); }
+
+    js_host_t host = {0, print, clock, 0, 0, 0}; /* data, print, clock_ms,
+                                                    date_now, local_offset, interrupted */
+    js_t *js = js_new(&host, 8u << 20, 2000); /* bytes of memory, ms per run */
+    char error[256];
+    if (!js_run(js, source, length, "SCRIPT.JS", 1, error, sizeof(error)))
+        ... error: "TypeError: x is not a function (SCRIPT.JS:3:5)" ...
+    js_free(js);
+
+js_run compiles and runs one script in the global scope of js and then the
+jobs of promises; js_run_jobs runs jobs that came later. Without date_now,
+Date.now() is 0; the Browser gives the clock chip's local time as UTC. Running
+out of memory throws a RangeError the script may catch; running out of time
+stops it with an error it cannot catch. The engine uses at most JS_STACK bytes
+(640 KiB, in js/js.h; ELF programs have a 1 MiB stack) of the stack below the
+place js_new was called at, so deep recursion ends in a RangeError rather than
+a fault. For case mapping, identifiers and \p{...} in regular expressions it
+needs the tables of /GUI/Web/UNICODE.DAT (tools/make_unicode.py writes them):
+read the file and pass it with js_set_unicode(js, data, size); without them
+only ASCII has cases. The engine does its own floating point on integers (num.h),
+so numbers come out the same on every processor.
+Compiling needs the heap of the program besides the engine's own limit: the
+syntax tree of a script is about 30 times its size while it compiles (a script
+of 850 KB, such as reCAPTCHA, about 31 MiB) and is freed afterwards.
+
+Modules: the engine parses, links and evaluates them, and the host fetches
+and resolves them. js_module_natives(js, object) (js/engine.h) puts on the
+object moduleParse(source, url), moduleSynthetic(value, url) (a JSON module),
+moduleRequests(record) ([specifier, type] for each import), moduleSet(record,
+i, child), moduleLink(record), moduleEvaluate(record) (a promise; top-level
+await works), moduleNamespace(record) and moduleHooks(loader, meta). The
+host's loader(specifier, referrer, options) answers import() with a promise of
+a namespace (referrer is the import.meta of the importing module, undefined
+from a script), and meta(meta, url) fills import.meta. The Browser's DOM.JS
+does this with fetch, import maps and one module map per page.
+
+Inline <svg> of pages is drawn by apps/browser/svg.c with the soft doubles of
+js/num.h; css.c gives SVG elements the fill and stroke properties (style_t's svg)
+and their presentation attributes.
+
+CSS transforms: style_t keeps the list of transform functions (transform_t)
+and transform-origin; apps/browser/transform.c turns them into an affine_t for
+a box (transform_of, transform_invert, transform_point, transform_area in
+engine.h). paint.c paints a moved box through a canvas that starts elsewhere,
+and a turned or scaled one into a picture of its own, twice (over black and
+over white, which gives its alpha), then samples it through the inverse;
+layout_hit takes points back the same way. Animations: css.c keeps the
+@keyframes of the sheets (css_keyframes, css_keyframe_style) and the
+animation and transition lists of styles; apps/browser/anim.c keeps a record
+for each element that has them, with its values as the cascade gave them, and
+writes the values of the time over the style in place (anim_styled after
+css_style_document, css_restyled after css_restyle_state, anim_step for each
+frame, which says which page rows to paint again or that the page must be
+laid out again; anim_event gives the events for DOM.JS). The Browser steps
+every 33 ms while something runs, with gui_set_tick (gui.h), which changes
+the time between ticks of the gui_run that runs.
+
+Stretch animations: gui_animate(step) (window.c) calls step about every 16 ms
+from gui_run until it returns false; up to four steps run at once. motion.c
+has the curves: motion_ease (eases out), motion_spring (a released spring that
+swings a little past its rest), motion_rubber (how far a rubber band follows a
+pointer) and motion_flow (a highlight flowing like a drop, the front edge
+first). ui.c uses them for the gel press and rubber pull of UI_BUTTON and
+UI_TOOL, the flowing pill of UI_TABS and the light between tools, and the
+knob of UI_SLIDER; Setup and WELCOME.BIN draw their switches with them.
+
+Recent files: gui_open_path notes what it opens in /GUI/RECENT.CFG (a link by
+its target); gui_recent_note(path) adds one by hand (Start does so for the
+programs it starts), gui_recent(paths, capacity, limit) reads the newest that
+still exist and gui_recent_clear empties the list. RECENT=OFF in SETUP.CFG
+turns the notes off.
+
+calc.h: calc_eval(text, &value) works out a sum like "12*7+1" in millionths
+(false when the text is not a sum), calc_format writes it as "85" or "2.5".
+
+Glass settings (SETUP.CFG, read by ui_glass): LIQUIDGLASS=OFF makes every lens
+frosted glass (quality GLASS_SIMPLE); GLASSPOWER (0-100) scales refraction,
+dispersion, edge light and tint together; GLASSREFRACT, GLASSBEVEL,
+GLASSDISPERSE, GLASSSHINE and GLASSTINTING set them one by one (absent: the
+levels GLASSBEND, GLASSRAINBOW and GLASSLIGHT); BLUR=OFF and BLURRADIUS (1-12)
+give ui_glass_t.blur and .blur_radius, which the compositor uses for the
+glass of panels and popups; EFFECTS=OFF makes ui_glass()->opaque true, like
+GLASSREDUCE=ON but with motion kept. gfx_lens follows all of them, so a
+program's own glass matches the desktop's.
+
+A popup that animates itself sets WINDOW_ANIMATED; other normal windows open,
+minimize and close with the compositor's transitions, and popups (menus,
+dialogs) pop in: a short fade and grow, glass popups slide up a few pixels
+instead. A popup of the taskbar calls gui_set_anchor(button) right after
+gui_open (GUI_REQ_ANCHOR, the button in screen coordinates, gui_panel_parts and
+gui_panel_on_screen give it): on the floating taskbar its glass grows out of the
+button into its card (its largest lens, else the window) while the content
+shows through, and shrinks back into the button when the window closes; on the
+flat taskbar it slides out of the bar. Start, Search, Volume and Quick
+settings do this. gui_menu sends GUI_REQ_ANCHOR_POINT instead: the point it was
+opened at, as x and y from where the popup was asked to open; the compositor
+grows the menu's glass out of a small drop there and shrinks it back on close,
+with either taskbar.
+
+A program draws into a copy of its window of its own; surface_paint copies only
+the finished, changed area into the pixels the compositor reads, then presents
+it. The compositor therefore never shows a picture half drawn, however long
+painting takes. gfx_target() inside paint gives that copy. Without memory for
+the copy the program draws into the shared pixels as before.
+
+The animation engine (motion.h, needs nothing from the system; the host test
+tools/tests/test_motion.c checks it): values are in 1/256 of a unit and time comes
+from one clock in fixed 4 ms steps, so motion is the same at any frame rate.
+spring_t with spring_set, spring_to (a new target keeps value and velocity:
+an interrupted animation turns around without a jump), spring_step(spring,
+style, ms) (false once at rest) and spring_value; spring_style_t has the
+stiffness and damping. tween_t with tween_start(tween, from, to, length, now,
+TWEEN_EASE_OUT / _EASE_IN / _EASE_IN_OUT / _LINEAR), tween_value,
+tween_retarget (from where it is now) and tween_done; motion_color and
+motion_rect mix colors and rectangles by an amount of 0 to 256. glide_t
+scrolls by pixels: glide_by (wheel steps add up while it moves), glide_hold,
+glide_drag and glide_release (a flick coasts with friction), glide_step and
+glide_offset; past an end it bounces back on a spring. motion_theme holds the
+lengths in milliseconds at normal speed (window_open_ms, window_close_ms,
+minimize_ms, panel_ms, page_ms, switch_ms), the springs (window, panel,
+scroll, press) and the friction; speed (percent, ANIMATIONS= in SETUP.CFG,
+0 = off) and reduced (GLASSREDUCE=ON) come from settings_load. motion_ms(base)
+gives a length at that speed and 0 when animations are off; motion_enabled()
+says whether anything should move. Animate with gui_animate(step) and the
+engine, and draw the end state at once when motion_ms gives 0.
+The compositor animates windows by itself: opening from the last click,
+minimizing into the taskbar and back, closing (a picture fades), and glass
+popups of the taskbar (Start) sliding in; FPS=ON in SETUP.CFG shows its
+frame rate and frame time.
+
+Speed: page.c keeps a third memory part, the sheets (page_sheets,
+page_reset_sheets, page_sheets_kept), with the parsed rules; browser.c parses
+the sheets again only when their list, their text or the media change, and
+otherwise calls css_again before css_style_document. css.c files a rule under
+its id, or under the class or tag of its rightmost compound that has the
+fewest rules, and while it styles the document keeps a counting Bloom filter
+of the ids, classes and tags of the ancestors: a rule whose descendant or
+child compounds need one that is missing is not matched. dom.c sends a change
+of an attribute that only styles read to browser_restyle, which restyles the
+parent's subtree at the next layout or tick (css_restyle_node) and lays the
+page out only when a layout property changed; n_media answers from the last
+layout. layout_hit passes over boxes with visibility: hidden. In the JS
+engine a frame with many variables maps its open upvalues by slot (open_map_t
+in engine.h), ropes may be 4096 deep before they are made flat, and DOM.JS's
+TextEncoder uses the native encode.
+
+Scrolling and stacking: style_t has overflow per axis (clip, scrolls) and
+z_index; css.c moves the overflow of html and body to the window
+(css_window_locked). layout.c keeps the offset of each scrolling box across
+layouts (keep_scrolls), scrolls the box under the pointer (layout_wheel) and
+says how far scrolling and fixed boxes move a box (layout_scrolled_by, which
+dom.c's rects use). layout_hit orders boxes by their stacking context (a path
+of z-index values) and lets absolute boxes escape clips and scrollers that lie
+between them and their containing block; paint.c paints fixed, scrolled and
+deferred boxes in z order; a relative or absolute box with z-index auto, full
+opacity and no transform or mask is no stacking context, so paint_deferred
+leaves its descendants of positive z-index (keep_raised) to be ordered with
+the boxes around it. mask-image keeps its gradient layers in style_t's
+masks; paint.c paints a masked box over black and over white like a
+transformed one and lets the gradients' alpha through (a picture as mask
+removes the background instead). Stylesheets that scripts add are fetched
+late (sheet_t's late) and tell DOM.JS through sheetLoaded; pictures tell
+"load" and "error" from the Browser's tick (node_t's picture_told).
+Hosts named m.* get a mobile User-Agent: http_agent_of (net/http.h) lets a
+program choose the agent for each host.
+
+The JavaScript engine names the callee in TypeError when a method call finds
+no function: OP_GET_FIELD_CALL records the slot and the key in js_t
+(call_slot, call_key), and OP_CALL reads them.
+
+The Browser gives each page's engine a DOM: apps/browser/dom.c has natives
+over the nodes of the page (browser/dom.h), and /GUI/Web/DOM.JS, run once per
+page with the natives as its argument, builds window, document, the classes of
+nodes, events and timers on them, so pages never see the natives. Pages get
+48 to 144 MiB (by the free memory) and 20 s for each task (time spent
+compiling a script does not count); Workers have no time limit. Cookies and web
+storage are apps/browser/store.c (browser/store.h); scripts reach the network
+through browser_fetch, which queues requests for the loader and applies CORS.
+Regular expressions also keep the legacy RegExp.$1 to $9, lastMatch,
+leftContext and the like of the last match. The host's interrupted callback is
+how a long script still serves messages: the Browser answers its frames from
+there every 20 ms, and the keys and mouse of its window that come meanwhile
+wait for the end of the script (gui_busy in apps/gui/lib/gui_internal.h).
+
+Embedded windows: a program that calls gui_embed(pid) before gui_open sends
+its window to that process instead of the compositor. The host then speaks
+the compositor's protocol for it (gui.h: it maps the window's pixels, sends
+mouse, keys, focus and GUI_EVT_RESIZE), and messages from the host with types
+from GUI_EMBED_FIRST on reach the program's message handler. The Browser
+shows each <iframe> and runs each Worker this way, in a copy of itself
+started as BROWSER.BIN -frame (apps/browser/frames.h). Beside the window
+protocol the two copies send frame_message_t: FRAME_GO (address, a 0 and the
+frame's name; for a Worker's script FRAME_WORKER in the value, and after the
+name a 0, "module" or "classic", a 0 and the text of a blob: script), FRAME_POST
+(postMessage: target origin, sender origin and a structured clone as JSON;
+value 1 to or from the parent, 2 to the top window, 4 from a frame to a
+named sibling frame and 5 from the parent passing that on), FRAME_LOADED,
+FRAME_COOKIES and FRAME_SET_COOKIE (the top window keeps all cookies),
+FRAME_OPEN, FRAME_CONSOLE (a console line and its level) and FRAME_RELEASE.
+Texts longer than one message go in shared memory, which the receiver
+releases. A frame ends when its iframe goes, with its page, or when the
+process that shows it ends.
+
+Each <video> with data gets a media process, /GUI/Media.bin
+(apps/browser/mediaproc.c, protocol in apps/browser/media.h). The browser
+sends MEDIA_DATA (bytes of the MP4 file in shared memory, released with
+MEDIA_RELEASE), MEDIA_END, MEDIA_SEEK and MEDIA_FREED; the media process
+answers with MEDIA_INFO (duration and size), MEDIA_BUFFERED, MEDIA_ERROR,
+MEDIA_DONE and MEDIA_RING: shared memory it creates with a media_ring_t
+header and up to six 0xFFRRGGBB pictures, each slot with a state, a
+generation (one per seek) and a time in milliseconds. The browser keeps the
+clock, shows the latest slot whose time has come and frees the older ones;
+it checks the ring's numbers before it uses them. Media Source Extensions
+give the process up to MEDIA_STREAMS streams (one per SourceBuffer): each
+MEDIA_DATA names its stream, the append's number and the timestampOffset;
+the process reads the segments, answers with MEDIA_RANGES (media_ranges_t)
+and MEDIA_APPENDED, and also takes MEDIA_REMOVE and MEDIA_ABORT. Video and
+sound samples are kept in decoding order apart from the bytes they came in.
+The media process plays the sound through a stream named "Browser" and
+publishes its clock in shared memory (MEDIA_CLOCK, media_clock_t with a
+sequence number to read it whole): the time the listener has heard, or
+WAITING while the sound runs dry. The browser's clock follows it; MEDIA_PLAY
+pauses and resumes the stream, MEDIA_VOLUME sets its volume. <audio> uses the
+same process for M4A and WAV files.
+
+gui_launch(GUI_BROWSER, "https://example.com/") opens a page in a new Browser
+window; .HTM and .HTML files opened from Files or the desktop go there too.
+
+User accounts
+-------------
+
+app_api version 14 adds account(op, a, b, c) (accounts.h). ACCOUNT_SELF fills
+an account_info_t (id, admin, name, home) and returns 1 when there are
+accounts; ACCOUNT_LIST gives them by index. ACCOUNT_ADD, _REMOVE, _SET_ADMIN
+and the passwords of others need an administrator with the ACCOUNTS ticket
+(user typed at the system shell prompt, /GUI/Apps/Accounts.bin); everyone may
+change their own password with the old one. ACCOUNT_READ_SECRET reads a line
+from the console shown as stars; gui_prompt_secret does the same in a dialog.
+Results below zero are ACCOUNT_* errors. Programs of a user account get
+FAT32_PERMISSION for other home folders and system folders (/Store among
+them), and no tickets of the system programs; /ACCOUNTS.CFG is closed to
+every program. The one exception is TICKET_STORE, which /GUI/Apps/Store.bin
+gets whoever starts it: copy(/Store/ID/NAME.BIN, /GUI/Apps/NAME.BIN) when
+the target is not there or /GUI/Apps/STORE.CFG (the store's record, which
+the ticket may write) names it (an update: the kernel removes the old file
+first), and remove(/GUI/Apps/NAME.BIN) when a folder of /Store or
+/Store/Net has NAME.BIN; it may also create, write and remove anything in
+/Store/Net (the downloads). A program of /Store/Net/ID is copied, by anyone,
+only when its SHA-256 is Sha256= of /Store/Net/ID/APP.CFG. Nothing else, so
+users install only through SYStore.
+
+The desktop session and its start: started at boot (not in text mode), the
+system shell has BOOT=desktop in its environment, which every program of the
+session inherits, and runs /GUI/Desktop.bin again after each session; exit
+code 1 (could not start) leaves it in text mode. ACCOUNT_LOGIN(name, password)
+is for /GUI/Desktop.bin alone, before its login: the caller becomes that
+account. The login screen (/GUI/Core/Login.bin) sends gui_login_t
+(GUI_MSG_LOGIN) to the session leader, gui_info_t.leader, and gets
+GUI_MSG_LOGIN_RESULT with ACCOUNT_OK or the error in command. /GUI/Core
+programs ask the leader for GUI_POWER_LOGOUT, _RESTART or _OFF with
+GUI_MSG_POWER (gui_command_t); the leader checks that the sender runs from
+/GUI/Core. It tells the compositor GUI_MSG_SESSION_READY when the first
+windows of the session are there: the boot screen, which the compositor keeps
+from the kernel's (/System/BootLogo.dat holds its word, made by
+tools/make_boot_logo.py), then fades.
+
+With /System/FIRSTRUN.TXT and no accounts the leader first runs the welcome,
+/GUI/Core/Welcome.bin (TICKET_ACCOUNTS): it writes the region and the
+settings, makes the first account (an administrator) and logs in through
+GUI_MSG_LOGIN like the login screen. ACCOUNT_SET_AUTO(name or 0) marks the
+account the desktop logs in to by itself (administrators with the accounts
+or the setup ticket); ACCOUNT_AUTOLOGIN, for the leader alone, logs in to it
+once after the start. Before the login screen the leader tries it.
+
+Clipboard history (Win+V): each GUI_REQ_CLIP_SET of text (GUI_ITEMS_TEXT) also
+goes to the front of the compositor's history of GUI_CLIP_KEPT texts, kept only
+in memory. Programs of /GUI/Core read it with GUI_REQ_CLIP_ITEM (newest first,
+GUI_EVT_CLIP answers, an empty one past the last), paste one with
+GUI_REQ_CLIP_PASTE (it goes onto the clipboard and to the front, the window gets
+the keys; the panel then types it with GUI_REQ_TEXT) and
+empty it with GUI_REQ_CLIP_FORGET. Other programs get nothing from it.
+
+Notes of the desktop: the compositor writes each of its notes into
+/GUI/NOTICES.TXT (GUI_NOTICES_FILE, newest first, at most GUI_NOTICES_KEPT
+lines of "HH:MM<TAB>title<TAB>text"); quick settings (/GUI/Core/Quick.bin,
+which the taskbar's clock opens) list them. With QUIET=ON (gui_settings.quiet,
+Do not disturb) they are only written there, not shown.
+
+Fullscreen: gui_fullscreen(true) sends WINDOW_FULLSCREEN for the main window: it covers
+the whole screen without its frame and capsules, and the taskbar hides while it is the top
+normal window; gui_fullscreen(false) (WINDOW_RESTORE) brings the frame back.
+
+MP3 (apps/lib/mp3.h, ELF programs): mp3_init(&decoder), then mp3_decode(&decoder, data, size,
+pcm) for each frame: used bytes, samples of each channel (16-bit, interleaved), rate,
+channels and kbps. mp3_id3_size() skips an ID3v2 tag, mp3_find() finds the first frame and
+mp3_length_ms() gives the length (exact with a Xing or Info header). Link apps/lib/mp3.o and
+apps/lib/mp3_tables.o.
+
+Lock screen: gui_lock() (GUI_REQ_LOCK) asks the compositor to lock, as Win+L,
+Lock in Start's account menu, the hot corner action LOCK (CORNERS=) and the
+screen saver with SAVERLOCK=ON do. The compositor draws the lock itself and
+keeps every key and click until it is unlocked. For it, /GUI/Core programs
+have ACCOUNT_SESSION(leader pid, account_info_t *), which answers 1 with the
+account the desktop is logged in to, and ACCOUNT_UNLOCK(leader pid,
+password), which answers ACCOUNT_OK when it is that account's password;
+wrong ones wait longer each time, as logins do. Without an account a click
+or a key unlocks.
+
+Language and region (apps/lib/region.h, linked into every program):
+region() reads /System/REGION.CFG (LANGUAGE, KEYBOARD, TIMEZONE),
+tr("English text") returns the line of /System/Languages/PL.TXT when the
+language is Polish, else the text itself, and region_now() gives the time
+of the chosen zone with its summer time (the clock chip keeps UTC). The GUI
+library passes widget texts, menus, dialogs, window titles and month and day
+names through tr(); programs that draw their own texts call it themselves.
+With KEYBOARD=pl the compositor turns AltGr (KEY_MOD_ALTGR) with a, c, e, l,
+n, o, s, x, z into GUI_EVT_TEXT with the Polish letter.
+
+Volumes and long names
+----------------------
+
+app_api version 13 sees every volume: FAT12, FAT16, FAT32 and exFAT, with
+long UTF-8 names, and ext4 (ext2 and ext3 read-only); names on ext4 are
+case-sensitive and entries carry Unix modes, owners and groups. The root volume is "/", others are root
+folders named by a letter (/D, /E, ...); the CD stays /CD. The old fat32_*
+calls work on every volume and still return 8.3 names (aliases for long
+names), so older programs keep working. New calls (runtime.h, vfs.h):
+
+  vfs_list(path, skip, entries, limit, &count)  long names, sizes, dates
+  vfs_stat(path, &entry)                        one fs_entry_t
+  vfs_volume(index, &volume)                    mounted volumes, 0 is "/"
+  vfs_set_mode(path, mode)                      ext: rwxrwxrwx; FAT: 0200 clear = read-only
+  vfs_sync()                                    write back every volume
+
+Desktop programs (gui.h) list folders with long names through
+file_list(folder, visit), check a name typed by the user with
+file_name_valid(name) and find a free one with file_free_long_name(folder,
+wanted, name), which adds " (2)", " (3)"... before the type. path_normalize
+keeps the spelling of names.
+
+Paths may be 1023 bytes (FS_PATH_CAPACITY 1024 with the zero) with spaces and UTF-8;
+names up to 255 bytes. Command lines hold 2047 bytes (APP_COMMAND_CAPACITY). Mounting, raw disk sectors
+(sys_disk_io), checks (sys_fs_check) and sys_disk_info belong to programs with
+the DISKS ticket: Disks and the installer, or format/fdisk/fsck typed at the
+system shell prompt. /Tests/FSTEST.ELF (apps/tests/fstest.c) is an example
+that uses them all.
+
+Writes to a read-only volume return FAT32_READ_ONLY; fs_volume_t.reason says
+why (FS_READ_ONLY_JOURNAL: the ext4 journal waits for a recovery this system
+cannot do, such as an external journal or fast commits; a plain jbd2 journal is
+replayed at a read-write mount; _FEATURES:
+features this system cannot write; _DIRTY: not unmounted cleanly, which
+"fsck LETTER repair" clears). sys_disk_io writes to a disk with a mounted
+volume only inside partitions that are not mounted. apps/disk/disk.c reads
+and writes MBR and GPT tables and formats through apps/lib/mkfs.c; fdisk,
+format and fsck are small examples of it.
+
+A system started with UEFI has no VGA text mode: video_font then gives the
+kernel's built-in 8x16 font (code page 437), and programs that draw text with
+it work the same. The install command (apps/disk/install.c) shows how a
+program writes a GPT, GRUB's boot code and files of /BOOT to a disk.
+
+SYStore repository
+------------------
+SYStore (apps/gui/apps/store.c, an ELF program for its heap) reads its apps
+from /Store and from /Store/Net, where it downloads the apps of HTTPS
+repositories. Each app is a folder /Store/ID (an 8.3 name):
+
+  APP.CFG     Name=, Developer=, Category=, Version=, Added=YYYY-MM-DD HH:MM,
+              Important=yes, Tagline=, Program=FILE.BIN, Similar=ID ID,
+              Permissions=network, files, sound, clipboard (shown on the
+              page; without network the kernel sets PROCESS_NO_NETWORK on
+              the program and its children: msg_send to the network driver
+              gives PROCESS_DENIED, net_call NET_DENIED),
+              Text= lines (they join into a paragraph; an empty Text= starts
+              the next one). Lines starting with # are comments.
+  LOGO.BMP    24-bit BMP, best 128 x 128; the store rounds its corners
+  SHOT1.BMP   screenshots, up to SHOT4.BMP, shown at most 336 x 252 and
+              full size when clicked
+  FILE.BIN    the program, which Install copies to /GUI/Apps (a name
+              ending in .BIN; users without administrator rights install
+              through the store ticket, see User accounts)
+
+The tabs are Discover, Categories, Updates and Installed; Store.bin with a
+tab's name opens it, with an app's ID its page. /GUI/Apps/STORE.CFG records
+what the store installed (ID=FILE.BIN VERSION); a raised Version= in
+APP.CFG shows the app under Updates. Programs need the APP_INFO block like any desktop program, so
+their icon and name show once installed. tools/make_store.py builds the
+folders from tools/store (APP.CFG and PNG screenshots) and draws the logos
+of the three samples in apps/gui/store; it also writes build/store/INDEX.TXT,
+so the folder served over HTTPS is a repository.
+
+Repositories over HTTPS: /Store/REPOS.CFG (only administrators write /Store)
+has lines NAME=https://host/path/. A repository serves INDEX.TXT, lines
+"ID PROGRAM.BIN SHA256 FILE..." (# starts a comment), and ID/APP.CFG,
+ID/PROGRAM.BIN and ID/FILE. When its window shows (and on Check again, F5)
+the store reads each index and downloads new or changed apps (another
+SHA256) to /Store/Net/ID: the program first, checked against SHA256, then
+the files, then APP.CFG with Sha256= and Repository=NAME added (any such
+lines of the repository dropped). IDs of /Store stay local; the first
+repository with an ID keeps it. The kernel checks the checksum again when
+the program is copied out of /Store/Net.

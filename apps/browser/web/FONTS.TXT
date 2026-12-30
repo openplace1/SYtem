@@ -1,0 +1,147 @@
+# Fonts that pages name, and the family of the browser that shows them: serif, sans, mono or ui (the
+# system font, Inter).
+# A family and a name a line; the name may have spaces.
+serif times
+serif times new roman
+serif georgia
+serif garamond
+serif eb garamond
+serif palatino
+serif palatino linotype
+serif book antiqua
+serif cambria
+serif linux libertine
+serif linux libertine o
+serif libertine
+serif dejavu serif
+serif liberation serif
+serif noto serif
+serif baskerville
+serif hoefler text
+serif charter
+serif bitstream charter
+serif constantia
+serif didot
+serif bodoni mt
+serif tinos
+serif merriweather
+serif lora
+serif pt serif
+serif source serif pro
+serif source serif 4
+serif crimson text
+serif crimson pro
+serif playfair display
+serif sylfaen
+serif new york
+serif iowan old style
+serif apple garamond
+serif droid serif
+serif roboto slab
+serif nimbus roman
+serif nimbus roman no9 l
+serif century schoolbook
+serif bookman old style
+serif minion pro
+serif utopia
+sans arial
+sans helvetica
+sans helvetica neue
+sans verdana
+sans tahoma
+sans trebuchet ms
+ui segoe ui
+sans roboto
+sans open sans
+sans lato
+sans noto sans
+sans dejavu sans
+sans liberation sans
+sans ubuntu
+sans cantarell
+sans fira sans
+sans source sans pro
+sans source sans 3
+sans lucida grande
+sans lucida sans
+sans lucida sans unicode
+sans calibri
+sans candara
+sans corbel
+sans geneva
+ui inter
+sans montserrat
+sans oxygen
+sans oxygen-sans
+sans arimo
+sans gill sans
+sans franklin gothic medium
+sans century gothic
+sans futura
+sans avenir
+sans avenir next
+sans ibm plex sans
+sans pt sans
+sans droid sans
+sans sans
+ui blinkmacsystemfont
+sans sf pro text
+sans sf pro display
+sans san francisco
+sans nimbus sans
+sans nimbus sans l
+sans freesans
+sans comic sans ms
+sans impact
+sans arial black
+sans arial narrow
+sans poppins
+sans raleway
+sans nunito
+sans work sans
+sans dm sans
+sans manrope
+ui segoe ui variable
+sans microsoft sans serif
+sans ms sans serif
+sans md system
+sans noto sans display
+sans liberation sans narrow
+mono courier
+mono courier new
+mono consolas
+mono menlo
+mono monaco
+mono lucida console
+mono dejavu sans mono
+mono liberation mono
+mono noto sans mono
+mono noto mono
+mono source code pro
+mono fira code
+mono fira mono
+mono ubuntu mono
+mono droid sans mono
+mono andale mono
+mono sfmono-regular
+mono sf mono
+mono roboto mono
+mono cascadia code
+mono cascadia mono
+mono jetbrains mono
+mono ibm plex mono
+mono inconsolata
+mono cousine
+mono courier 10 pitch
+mono lucida sans typewriter
+mono nimbus mono
+mono nimbus mono l
+mono freemono
+mono monofur
+mono hack
+mono menlo regular
+mono bitstream vera sans mono
+mono oxygen mono
+mono pt mono
+mono anonymous pro
+mono space mono

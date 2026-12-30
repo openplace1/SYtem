@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Disks</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A7B4C6"/><stop offset="1" stop-color="#2E3A4D"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><rect x="16" y="16" width="224" height="224" rx="51"/></clipPath>
+</defs>
+<rect x="16" y="16" width="224" height="224" rx="51" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<g transform="translate(0 4)" opacity="0.16"><rect x="52" y="60" width="152" height="136" rx="24" fill="#000"/><circle cx="128" cy="118" r="38" fill="#3B4A60"/><circle cx="128" cy="118" r="10" fill="#000"/><rect x="76" y="172" width="40" height="8" rx="4" fill="#3B4A60"/></g>
+<rect x="52" y="60" width="152" height="136" rx="24" fill="#fff"/><circle cx="128" cy="118" r="38" fill="#3B4A60"/><circle cx="128" cy="118" r="10" fill="#fff"/><rect x="76" y="172" width="40" height="8" rx="4" fill="#3B4A60"/>
+<rect x="16" y="16" width="224" height="112" fill="url(#gl)"/>
+</g>
+<rect x="17" y="17" width="222" height="222" rx="50" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>

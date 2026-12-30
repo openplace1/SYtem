@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Accounts</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#63E6BE"/><stop offset="1" stop-color="#0B7A66"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><rect x="16" y="16" width="224" height="224" rx="51"/></clipPath>
+</defs>
+<rect x="16" y="16" width="224" height="224" rx="51" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<g transform="translate(0 4)" opacity="0.16"><circle cx="128" cy="98" r="36" fill="#000"/><path d="M60 196 Q60 142 128 142 Q196 142 196 196 Q196 206 186 206 H70 Q60 206 60 196 Z" fill="#000"/></g>
+<circle cx="128" cy="98" r="36" fill="#fff"/><path d="M60 196 Q60 142 128 142 Q196 142 196 196 Q196 206 186 206 H70 Q60 206 60 196 Z" fill="#fff"/>
+<rect x="16" y="16" width="224" height="112" fill="url(#gl)"/>
+</g>
+<rect x="17" y="17" width="222" height="222" rx="50" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>

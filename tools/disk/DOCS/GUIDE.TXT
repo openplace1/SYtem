@@ -1,0 +1,2 @@
+Try: disks, ls, ls /Docs, cat /Docs/Guide.txt
+/Tests holds test programs and examples of the old 32-bit formats, which SYtem refuses now.

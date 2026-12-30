@@ -1,0 +1,42 @@
+# Icons for the desktop. "icon NAME" starts one, "color K RRGGBB" gives the color of
+# the character K in its picture, and the rows of the picture follow between | marks,
+# a character for each pixel; spaces and characters without a color are clear.
+# This is the 32x32 icon of programs whose files have none.
+
+icon program
+color b 57606A
+color t 6E7781
+color w F6F8FA
+color l AFB8C1
+|                                |
+|                                |
+|                                |
+|                                |
+|                                |
+|    bbbbbbbbbbbbbbbbbbbbbbbb    |
+|   bttttttttttttttttttttttttb   |
+|   bttttttttttttttttttttttttb   |
+|   bttttttttttttttttttttttttb   |
+|   bttttttttttttttttttttttttb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwllllllllllllllllllwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwllllllllllllllwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwllllllllllllllllwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|   bwwwwwwwwwwwwwwwwwwwwwwwwb   |
+|    bbbbbbbbbbbbbbbbbbbbbbbb    |
+|                                |
+|                                |
+|                                |
+|                                |
+|                                |

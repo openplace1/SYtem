@@ -1,0 +1,62 @@
+SYtem - licenses and notices
+============================
+
+SYtem is Copyright (c) 2026 openplace1.
+
+The system - the kernel, the drivers, the desktop, the compositor, the
+browser, the JavaScript engine and the programs that come with SYtem - is
+free software under the GNU General Public License, version 3 or (at your
+option) any later version (LICENSE, /Docs/LICENSE.TXT on the disk). It comes
+WITHOUT ANY WARRANTY: back up your data before you install it on a computer.
+
+The SDK - what a program is built with - is under the MIT license
+(LICENSE.SDK), so programs for SYtem may have any license, closed ones too:
+
+  apps/gui/lib/            the desktop library and the widgets (ui.h)
+  apps/lib/                pictures, ZIP, fonts, sound and video decoders, heap
+  apps/net/client.*, apps/net/http.*, apps/tls/, apps/crypto/
+  apps/sound/client.*      the sound driver's client
+  apps/runtime.*, apps/user_api.c, apps/elf_info.*, apps/elf_start.c,
+  apps/header.asm, apps/app.ld, apps/shell/path.c
+  src/include/             the headers of the programs' API
+  docs/SDK.TXT
+
+The apps of SYStore (github.com/openplace1/SYStore) are free to use and to
+pass on unchanged; that repository's LICENSE says so.
+
+Parts by others
+---------------
+
+Fonts (in /GUI/Fonts with their licenses):
+  Noto Sans, Noto Serif, Noto Sans Mono and Noto Color Emoji
+      Copyright The Noto Project Authors, SIL Open Font License 1.1 (OFL.TXT)
+  Inter       Copyright The Inter Project Authors, SIL OFL 1.1 (INTEROFL.TXT)
+  JetBrains Mono  Copyright The JetBrains Mono Project Authors, SIL OFL 1.1
+                  (MONOOFL.TXT)
+  Droid Sans Fallback  Copyright Google, Apache License 2.0 (APACHE.TXT)
+  The desktop's prerendered glyphs and emoji (GLYPHS.DAT, EMOJI.DAT) are made
+  from these fonts and keep their licenses.
+
+Tables in the decoders (apps/lib, under their own permissive licenses):
+  AAC tables      from the PacketVideo AAC decoder, Copyright (C) 1998-2009
+                  PacketVideo, Apache License 2.0
+  H.264 tables    from openh264, Copyright (c) 2013 Cisco Systems, BSD 2-clause
+  VP8 (WebP) tables  from RFC 6386, BSD license of its reference decoder,
+                  Copyright (c) 2010, 2011 Google Inc.
+
+Data:
+  /Drivers/ROOTS.PEM  root certificates of the Mozilla CA list, Mozilla
+                      Public License 2.0
+  emoji-test.txt      Unicode emoji data, Copyright Unicode, Inc., Unicode
+                      License v3 (only at build time)
+
+Boot loader:
+  GRUB 2 (the USB image's boot.img, core.img, BOOTX64.EFI and BOOTIA32.EFI)
+      Copyright the Free Software Foundation, GNU GPL version 3 or later.
+      The images are made with the build computer's unchanged GRUB (2.16
+      when this was written); its source is published with each release of
+      SYtem.
+
+Video formats: SYtem decodes H.264 and AAC with its own code. These formats
+may be covered by patents in some countries; SYtem is a hobby project and
+does not license them.

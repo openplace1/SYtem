@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Notepad</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FFC48A"/><stop offset="1" stop-color="#E8590C"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><rect x="16" y="16" width="224" height="224" rx="51"/></clipPath>
+</defs>
+<rect x="16" y="16" width="224" height="224" rx="51" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<g transform="translate(0 4)" opacity="0.16"><rect x="64" y="48" width="128" height="160" rx="18" fill="#000"/><rect x="84" y="84" width="88" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="110" width="88" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="136" width="56" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="162" width="88" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="188" width="88" height="8" rx="4" fill="#F08C3C"/></g>
+<rect x="64" y="48" width="128" height="160" rx="18" fill="#fff"/><rect x="84" y="84" width="88" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="110" width="88" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="136" width="56" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="162" width="88" height="8" rx="4" fill="#F08C3C"/><rect x="84" y="188" width="88" height="8" rx="4" fill="#F08C3C"/>
+<rect x="16" y="16" width="224" height="112" fill="url(#gl)"/>
+</g>
+<rect x="17" y="17" width="222" height="222" rx="50" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>

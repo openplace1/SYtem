@@ -1,0 +1,125 @@
+/* Host test of apps/gui/lib/picture_heap.c, the heap the picture decoders use in desktop
+   programs: the decoders are built with their heap_* calls going to gui_heap_* (as the
+   Makefile's objcopy does), shared memory comes from calloc, and every file given (or every file
+   of a folder given) is decoded with a limit of 4 million pixels. After each picture is freed,
+   no shared memory may be left: a block kept would stay mapped in the program for good.
+   Usage: test_picture_heap file|folder ... */
+#include <dirent.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "lib/picture.h"
+#include "runtime.h"
+
+#define SHM_LIMIT 256u
+
+static app_api_t fake_api;
+const app_api_t *app_api = &fake_api;
+
+static void *blocks[SHM_LIMIT];
+static unsigned live, most;
+
+static int32_t shm_create(uint32_t size, uint32_t peer, uintptr_t *address)
+{
+    (void)peer;
+    if (size > 16u * 1024u * 1024u)
+        return -1;
+    for (unsigned i = 0; i < SHM_LIMIT; ++i)
+        if (!blocks[i])
+        {
+            blocks[i] = calloc(1, size);
+            if (!blocks[i])
+                return -1;
+            *address = (uintptr_t)blocks[i];
+            if (++live > most)
+                most = live;
+            return (int32_t)i + 1;
+        }
+    return -1;
+}
+
+static int32_t shm_unmap(uint32_t id)
+{
+    if (!id || id > SHM_LIMIT || !blocks[id - 1])
+    {
+        fprintf(stderr, "test_picture_heap: shm_unmap of %u, which is not mapped\n", id);
+        exit(1);
+    }
+    free(blocks[id - 1]);
+    blocks[id - 1] = 0;
+    --live;
+    return 0;
+}
+
+static unsigned files, decoded, failed;
+
+static void decode(const char *path)
+{
+    FILE *input = fopen(path, "rb");
+    if (!input)
+        return;
+    static uint8_t data[8u * 1024u * 1024u];
+    size_t size = fread(data, 1, sizeof(data), input);
+    fclose(input);
+    ++files;
+    picture_t picture = {0};
+    if (picture_decode(data, (uint32_t)size, 4u * 1024u * 1024u, &picture) == 0)
+    {
+        ++decoded;
+        if (!picture.pixels || !picture.width || !picture.height)
+        {
+            printf("FAIL %s: decoded without pixels\n", path);
+            ++failed;
+        }
+        /* every pixel is read, so a short block shows under the address sanitizer */
+        uint32_t sum = 0;
+        for (uint32_t i = 0; i < picture.width * picture.height; ++i)
+            sum += picture.pixels[i];
+        (void)sum;
+        picture_free(&picture);
+    }
+    if (live)
+    {
+        printf("FAIL %s: %u blocks of shared memory stay after the picture\n", path, live);
+        ++failed;
+        for (unsigned i = 0; i < SHM_LIMIT; ++i)
+            if (blocks[i])
+                shm_unmap(i + 1);
+    }
+}
+
+static void visit(const char *path)
+{
+    struct stat info;
+    if (stat(path, &info) != 0)
+        return;
+    if (!S_ISDIR(info.st_mode))
+    {
+        decode(path);
+        return;
+    }
+    DIR *folder = opendir(path);
+    if (!folder)
+        return;
+    struct dirent *entry;
+    while ((entry = readdir(folder)) != 0)
+        if (entry->d_name[0] != '.')
+        {
+            char child[4096];
+            snprintf(child, sizeof(child), "%s/%s", path, entry->d_name);
+            visit(child);
+        }
+    closedir(folder);
+}
+
+int main(int argc, char **argv)
+{
+    fake_api.shm_create = shm_create;
+    fake_api.shm_unmap = shm_unmap;
+    for (int i = 1; i < argc; ++i)
+        visit(argv[i]);
+    printf("test_picture_heap: %u files, %u decoded, at most %u blocks at once, %u failed\n", files, decoded, most,
+           failed);
+    return failed || !decoded ? 1 : 0;
+}

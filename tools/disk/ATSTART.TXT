@@ -1,0 +1,3 @@
+# Commands here run before the first prompt.
+set BOOTMSG=Startup ready
+echo $BOOTMSG

@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>type-text</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9DB4CF"/><stop offset="1" stop-color="#4D6A8C"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><path d="M64 24 H156 L208 76 V212 Q208 232 188 232 H64 Q44 232 44 212 V44 Q44 24 64 24 Z"/></clipPath>
+</defs>
+<path d="M64 24 H156 L208 76 V212 Q208 232 188 232 H64 Q44 232 44 212 V44 Q44 24 64 24 Z" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<rect x="76" y="104" width="104" height="10" rx="5" fill="#fff"/><rect x="76" y="128" width="104" height="10" rx="5" fill="#fff"/><rect x="76" y="152" width="64" height="10" rx="5" fill="#fff"/><rect x="76" y="176" width="104" height="10" rx="5" fill="#fff"/><rect x="76" y="200" width="104" height="10" rx="5" fill="#fff"/>
+<path d="M156 24 V64 Q156 76 168 76 H208 Z" fill="#fff" opacity="0.55"/>
+<rect x="44" y="24" width="164" height="104" fill="url(#gl)"/>
+</g>
+<path d="M64 24 H156 L208 76 V212 Q208 232 188 232 H64 Q44 232 44 212 V44 Q44 24 64 24 Z" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>

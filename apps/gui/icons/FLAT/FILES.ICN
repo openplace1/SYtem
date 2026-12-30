@@ -1,0 +1,294 @@
+# The Flat icon set: folders and files in two sizes, 32x32 for icons and 16x16 for
+# lists. Setup > Desktop > Icon set chooses it; an icon a set lacks is drawn as usual.
+
+icon folder
+color b 2F6FD0
+color B 4A8FF0
+|                                |
+|                                |
+|                                |
+|                                |
+|                                |
+|                                |
+|  bbbbbbbbbbbb                  |
+|  bbbbbbbbbbbb                  |
+|  bbbbbbbbbbbbbbbbbbbbbbbbbbbb  |
+|  bbbbbbbbbbbbbbbbbbbbbbbbbbbb  |
+|  bbbbbbbbbbbbbbbbbbbbbbbbbbbb  |
+|  bbbbbbbbbbbbbbbbbbbbbbbbbbbb  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|  BBBBBBBBBBBBBBBBBBBBBBBBBBBB  |
+|                                |
+|                                |
+|                                |
+|                                |
+
+icon text
+color p F4F6F8
+color f C8D0D8
+color l 4A8FF0
+|                                |
+|                                |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      ppppllllllllllpppppp      |
+|      ppppllllllllllpppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      ppppllllllllllllpppp      |
+|      ppppllllllllllllpppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      ppppllllllllllpppppp      |
+|      ppppllllllllllpppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      ppppllllllllllllpppp      |
+|      ppppllllllllllllpppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|                                |
+|                                |
+
+icon image
+color p F4F6F8
+color f C8D0D8
+color s 8CC8FF
+color g 3FB950
+color y F2CC60
+|                                |
+|                                |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      ppsssssssssssssssspp      |
+|      ppsssssssssssssssspp      |
+|      ppssssssssssyyyysspp      |
+|      ppssssssssssyyyysspp      |
+|      ppssssssssssyyyysspp      |
+|      ppssssssssssyyyysspp      |
+|      ppsssssssssssssssspp      |
+|      ppsssssssssssssssspp      |
+|      ppggggggggggggggggpp      |
+|      ppggggggggggggggggpp      |
+|      ppggggggggggggggggpp      |
+|      ppggggggggggggggggpp      |
+|      ppggggggggggggggggpp      |
+|      ppggggggggggggggggpp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|                                |
+|                                |
+
+icon file
+color p E4E8EC
+color f B8C0C8
+|                                |
+|                                |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|                                |
+|                                |
+
+icon link
+color p E4E8EC
+color f B8C0C8
+color a 2F6FD0
+color w FFFFFF
+|                                |
+|                                |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      ppppppppppppppffffff      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|      pppppppppppppppppppp      |
+|    aaaaaaaaaaaapppppppppp      |
+|    aaaaaaaaaaaapppppppppp      |
+|    aawwwwwwwwaapppppppppp      |
+|    aawwwwwwwwaapppppppppp      |
+|    aawwaaaawwaapppppppppp      |
+|    aawwaaaawwaapppppppppp      |
+|    aawwwwaawwaapppppppppp      |
+|    aawwwwaawwaapppppppppp      |
+|    aawwwwwwwwaapppppppppp      |
+|    aawwwwwwwwaapppppppppp      |
+|    aaaaaaaaaaaa                |
+|    aaaaaaaaaaaa                |
+
+icon folder
+color b 2F6FD0
+color B 4A8FF0
+|                |
+|                |
+|                |
+| bbbbbb         |
+| bbbbbbbbbbbbbb |
+| bbbbbbbbbbbbbb |
+| BBBBBBBBBBBBBB |
+| BBBBBBBBBBBBBB |
+| BBBBBBBBBBBBBB |
+| BBBBBBBBBBBBBB |
+| BBBBBBBBBBBBBB |
+| BBBBBBBBBBBBBB |
+| BBBBBBBBBBBBBB |
+| BBBBBBBBBBBBBB |
+|                |
+|                |
+
+icon text
+color p F4F6F8
+color f C8D0D8
+color l 4A8FF0
+|                |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pplllllppp   |
+|   pppppppppp   |
+|   ppllllllpp   |
+|   pppppppppp   |
+|   pplllllppp   |
+|   pppppppppp   |
+|   ppllllllpp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|                |
+
+icon image
+color p F4F6F8
+color f C8D0D8
+color s 8CC8FF
+color g 3FB950
+color y F2CC60
+|                |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pssssssssp   |
+|   psssssyysp   |
+|   psssssyysp   |
+|   pssssssssp   |
+|   pggggggggp   |
+|   pggggggggp   |
+|   pggggggggp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|                |
+
+icon file
+color p E4E8EC
+color f B8C0C8
+|                |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|                |
+
+icon link
+color p E4E8EC
+color f B8C0C8
+color a 2F6FD0
+color w FFFFFF
+|                |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppfff   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|   pppppppppp   |
+|  aaaaaappppp   |
+|  awwwwappppp   |
+|  awaawappppp   |
+|  awwawappppp   |
+|  awwwwappppp   |
+|  aaaaaa        |

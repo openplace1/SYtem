@@ -1,0 +1,178 @@
+/* The browser's own style sheet: how HTML looks when the page does not say otherwise. It
+   follows the rendering section of the HTML standard. */
+
+html, address, blockquote, body, center, dialog, div, figure, figcaption, footer, form, header,
+hr, legend, listing, main, p, plaintext, pre, search, xmp, article, aside, h1, h2, h3, h4, h5,
+h6, hgroup, nav, section, dir, dd, dl, dt, menu, ol, ul, details, summary, fieldset, optgroup,
+option {
+  display: block;
+}
+
+[hidden], area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp,
+script, style, template, title, col, colgroup, track, source {
+  display: none;
+}
+
+embed[hidden] { display: inline; height: 0; width: 0; }
+input[type=hidden i] { display: none !important; }
+
+li { display: list-item; }
+table { display: table; }
+caption { display: table-caption; }
+thead { display: table-header-group; }
+tbody { display: table-row-group; }
+tfoot { display: table-footer-group; }
+tr { display: table-row; }
+td, th { display: table-cell; }
+ruby { display: inline; }
+rt { display: inline; font-size: 50%; }
+input, select, button, textarea, marquee, meter, progress { display: inline-block; }
+
+/* noscript parts are shown only while scripts are off. */
+@media (scripting: none) { noscript { display: inline; } }
+@media (scripting: enabled) { noscript { display: none !important; } }
+
+dialog:not([open]) { display: none; }
+[popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto;
+  border: solid; padding: 0.25em; overflow: auto; color: black; background-color: white; }
+[popover]:not(:popover-open):not(dialog[open]) { display: none; }
+audio:not([controls]) { display: none; }
+dialog {
+  position: absolute; left: 0; right: 0; margin: auto; width: fit-content;
+  border: solid; padding: 1em; background-color: white; color: black;
+}
+
+details:not([open]) > :not(summary:first-of-type) { display: none; }
+details > summary:first-of-type { display: list-item; list-style-type: disclosure-closed;
+  list-style-position: inside; }
+details[open] > summary:first-of-type { list-style-type: disclosure-open; }
+
+/* Spacing */
+
+body { margin: 8px; }
+p, blockquote, figure, listing, plaintext, pre, xmp { margin-top: 1em; margin-bottom: 1em; }
+blockquote, figure { margin-left: 40px; margin-right: 40px; }
+address, blockquote, center, dialog, div, figure, figcaption, footer, form, header, hr, legend,
+listing, main, p, plaintext, pre, search, xmp { unicode-bidi: isolate; }
+dd { margin-left: 40px; }
+dir, dl, menu, ol, ul { margin-top: 1em; margin-bottom: 1em; }
+dir dir, dir dl, dir menu, dir ol, dir ul, dl dir, dl dl, dl menu, dl ol, dl ul, menu dir,
+menu dl, menu menu, menu ol, menu ul, ol dir, ol dl, ol menu, ol ol, ol ul, ul dir, ul dl,
+ul menu, ul ol, ul ul {
+  margin-top: 0; margin-bottom: 0;
+}
+dir, menu, ol, ul { padding-left: 40px; }
+ol { list-style-type: decimal; }
+dir, menu, ul { list-style-type: disc; }
+dir dir, dir menu, dir ul, menu dir, menu menu, menu ul, ol dir, ol menu, ol ul, ul dir, ul menu,
+ul ul {
+  list-style-type: circle;
+}
+dir dir dir, dir dir menu, dir dir ul, dir menu dir, dir menu menu, dir menu ul, dir ol dir,
+dir ol menu, dir ol ul, dir ul dir, dir ul menu, dir ul ul, menu dir dir, menu dir menu,
+menu dir ul, menu menu dir, menu menu menu, menu menu ul, menu ol dir, menu ol menu, menu ol ul,
+menu ul dir, menu ul menu, menu ul ul, ol dir dir, ol dir menu, ol dir ul, ol menu dir,
+ol menu menu, ol menu ul, ol ol dir, ol ol menu, ol ol ul, ol ul dir, ol ul menu, ol ul ul,
+ul dir dir, ul dir menu, ul dir ul, ul menu dir, ul menu menu, ul menu ul, ul ol dir, ul ol menu,
+ul ol ul, ul ul dir, ul ul menu, ul ul ul {
+  list-style-type: square;
+}
+
+/* Headings */
+
+h1 { margin-top: 0.67em; margin-bottom: 0.67em; font-size: 2.00em; }
+h2 { margin-top: 0.83em; margin-bottom: 0.83em; font-size: 1.50em; }
+h3 { margin-top: 1.00em; margin-bottom: 1.00em; font-size: 1.17em; }
+h4 { margin-top: 1.33em; margin-bottom: 1.33em; font-size: 1.00em; }
+h5 { margin-top: 1.67em; margin-bottom: 1.67em; font-size: 0.83em; }
+h6 { margin-top: 2.33em; margin-bottom: 2.33em; font-size: 0.67em; }
+h1, h2, h3, h4, h5, h6 { font-weight: bold; }
+article h1, aside h1, nav h1, section h1 { margin-top: 0.83em; margin-bottom: 0.83em; font-size: 1.50em; }
+hgroup > p { margin: 0; }
+
+/* Text */
+
+address, cite, dfn, em, i, var { font-style: italic; }
+b, strong { font-weight: bolder; }
+code, kbd, listing, plaintext, pre, samp, tt, xmp { font-family: monospace; }
+listing, plaintext, pre, xmp { white-space: pre; }
+textarea { white-space: pre-wrap; }
+big { font-size: larger; }
+small { font-size: smaller; }
+sub { vertical-align: sub; font-size: smaller; }
+sup { vertical-align: super; font-size: smaller; }
+sub, sup { line-height: normal; }
+mark { background-color: yellow; color: black; }
+u, ins { text-decoration: underline; }
+s, strike, del { text-decoration: line-through; }
+nobr { white-space: nowrap; }
+wbr { display: inline; }
+center { text-align: center; }
+q::before { content: "\201C"; }
+q::after { content: "\201D"; }
+abbr[title], acronym[title] { text-decoration: underline; text-decoration-style: dotted; }
+
+:link { color: #0000EE; }
+:visited { color: #551A8B; }
+:link, :visited { text-decoration: underline; }
+a:-webkit-any-link { cursor: pointer; }
+
+hr {
+  color: gray; border-style: inset; border-width: 1px; margin: 0.5em auto; overflow: hidden;
+}
+
+/* Tables */
+
+table { box-sizing: border-box; border-spacing: 2px; border-collapse: separate; text-indent: 0; }
+caption { text-align: center; }
+thead, tbody, tfoot, tr { vertical-align: middle; }
+td, th { vertical-align: inherit; padding: 1px; }
+th { font-weight: bold; text-align: center; }
+table > form, thead > form, tbody > form, tfoot > form, tr > form { display: none !important; }
+
+/* Pictures and frames */
+
+iframe { border: 2px inset; }
+video { object-fit: contain; }
+img { overflow: clip; }
+
+/* Forms */
+
+fieldset {
+  margin-left: 2px; margin-right: 2px; border: 2px groove #C0C0C0;
+  padding: 0.35em 0.75em 0.625em;
+}
+legend { padding-left: 2px; padding-right: 2px; }
+
+input, select, textarea, button {
+  font-family: sans-serif; font-size: 13.333px; font-weight: normal; font-style: normal;
+  line-height: normal; letter-spacing: normal; text-transform: none; text-indent: 0;
+  text-align: start; color: black;
+}
+input {
+  border: 1px solid #767676; padding: 1px 2px; background-color: white;
+}
+textarea {
+  border: 1px solid #767676; padding: 2px; background-color: white; font-family: monospace;
+  vertical-align: text-bottom;
+}
+select {
+  border: 1px solid #767676; padding: 0 2px; background-color: white;
+}
+button, input[type=submit i], input[type=button i], input[type=reset i] {
+  border: 1px solid #767676; padding: 1px 6px; background-color: #EFEFEF; text-align: center;
+  cursor: default;
+}
+input[type=checkbox i], input[type=radio i] {
+  border: none; padding: 0; margin: 3px 3px 0 5px; background-color: transparent;
+}
+input[type=radio i] { margin: 3px 3px 0 5px; }
+input[type=image i] { border: none; padding: 0; background-color: transparent; }
+input[type=range i], input[type=color i] {
+  border: none; padding: 0; margin: 2px; background-color: transparent;
+}
+input[type=file i] { border: none; background-color: transparent; }
+button { display: inline-block; }
+optgroup { font-weight: bold; }
+meter, progress { width: 10em; height: 1em; vertical-align: -0.2em; }
+progress { background-color: #EFEFEF; }

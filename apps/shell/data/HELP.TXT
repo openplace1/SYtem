@@ -1,0 +1,178 @@
+# Help of the shell. help lists every command with the first line under it, and
+# help NAME shows the command with all its lines. :before and :after hold the lines
+# help prints around the list. Lines under a command start with two spaces, and
+# lines starting with # are comments.
+:before
+  Paths are relative to pwd unless they start with /. Names may be long and hold
+  spaces (put such paths in quotes); case does not matter on FAT and on discs.
+  * and ? match names in the last path part (up to 64 results).
+  Tab completes a command or a name; Up and Down bring back earlier lines.
+:after
+  Commands are loaded from /BIN. A .bin path can be entered directly.
+  Type help edit or help run for details.
+help [command]
+  Show commands or detailed usage.
+pwd
+  Print the current directory.
+cd [directory]
+  Change directory; no argument selects /.
+ls [path|pattern]
+  List a directory or names matching *.
+cat <file|pattern>
+  Display ASCII text files.
+find [folder] [pattern]
+  List names below a folder (pwd without one) that fit a pattern such as *.TXT.
+grep [-i] [-n] <text> <file|folder>
+  Print lines holding the text; -i ignores case, -n numbers lines.
+  A folder is searched with all folders below it.
+wc <file> ...
+  Count lines, words and bytes.
+head [-n lines] <file>
+  Print the first lines of a file (10 without -n).
+tail [-n lines] <file>
+  Print the last lines of a file (10 without -n).
+date
+  Print the date and time of the time zone in /System/REGION.CFG.
+touch <file>
+  Create an empty file if absent.
+mkdir <directory>
+  Create a directory.
+rm <file|pattern>
+  Delete files; accepts *.
+rmdir <directory|pattern>
+  Delete empty directories.
+edit <file>
+  Type lines; : alone saves and exits (max 8192 bytes).
+  Existing text is shown first. New lines are appended below it.
+  Press Enter after each line; enter : alone to save and exit.
+cp <source|pattern> <dest>
+  Copy files; many sources need a directory.
+mv <source|pattern> <dest>
+  Move or rename files and directories.
+run <file>
+  Start a SYB or ELF program; the file's content tells which.
+  Programs use SYB3 (up to 768 KiB) or static i386 ELF; old SYB1/SYB2
+  files require kl. See README.md and /Docs/SDK.txt.
+disks
+  Show IDE, SATA, NVMe and RAM disks, MBR/GPT partitions and volumes.
+mount [disk partition [letter|/] [ro]] | mount -u letter
+  Show volumes (FAT12/16/32, exFAT, ext4), mount or unmount one.
+fdisk [disk new mbr|gpt | disk add MiB|rest type | disk del n | disk active n]
+  Show or change partition tables; type is fat32, exfat, linux, efi or bios.
+format disk partition|letter fat12|fat16|fat32|fat|exfat|ext4 [label]
+  Make a new file system and mount it.
+fsck disk partition|letter [repair]
+  Check a FAT, exFAT or ext4 volume; repair fixes what it can.
+install disk [fat32|exfat|ext4] [free] [yes]
+  Install the system on a disk (GPT, GRUB for BIOS and UEFI); free keeps
+  the partitions of a GPT disk and uses its free space.
+whoami
+  Show the account (with accounts, see user).
+logout
+  End the programs of the session and ask for a login (system shell only).
+user [add NAME [admin] | remove NAME | password [NAME] | admin NAME yes|no]
+  List or manage the user accounts; the first account is an administrator.
+zip archive.zip file|folder...
+  Pack files and folders (with what is in them) into a ZIP archive.
+unzip archive.zip [folder] | unzip -l archive.zip
+  Unpack a ZIP archive, or list it.
+mem
+  Show memory, free RAM and process count.
+about
+  Show system version.
+echo <text>
+  Print text.
+clear
+  Clear the VGA display.
+reboot
+  Restart the computer; only at the system shell prompt.
+halt
+  Save the file systems and turn the computer off (ACPI); only at the
+  system shell prompt.
+set [NAME=value]
+  Set or list session variables.
+unset NAME
+  Remove a session variable.
+atstart [action]
+  Manage commands in /ATSTART.TXT.
+  Actions: list, add <command>, replace N <command>, del N,
+           set NAME=value, unset NAME, edit, clear.
+  Lines run before the first prompt.
+level <file> [kl|app]
+  Set program ring; kl warns and requires YES.
+  Type level PATH kl at the shell prompt to select Ring 0.
+  The kernel warns and requires YES. Ring 0 has full access.
+  Type level PATH app to select Ring 3. ELF programs run only there.
+ps
+  List processes with PID, parent, state, CPU and memory.
+kill <pid>
+  Stop a process and the programs it started.
+  Any program may stop the programs it started and ordinary
+  programs. System and kl processes stop only when kill is typed
+  at the system shell prompt (text mode). PID 1 cannot be stopped.
+cpu [pid [processors|all]]
+  Show the processors, where a process may run, or change that
+  (for example cpu 12 0,2). The rules of kill apply; drivers,
+  kl programs and the desktop's own programs stay on processor 0.
+log [text]
+  Show the system log (/SYSTEM/LOG.TXT): broken or missing data files and
+  other notes of programs, the newest last. log TEXT adds a line.
+power [suspend]
+  Show the battery, the AC adapter, the power button and sleep (ACPI).
+  power suspend puts the computer to sleep (S3) when S3=1 is in
+  BOOT.CFG; it is off by default. POWERBUTTON=OFF, SUSPEND or IGNORE in
+  BOOT.CFG says what the power button does (OFF shuts down).
+elfinfo <file>
+  Show an ELF file's segments and whether SYtem runs it.
+driver [action name]
+  List drivers; start, stop or restart one.
+  Actions: start NAME [args], stop NAME, restart NAME, autostart NAME
+  (starts with the system), manual NAME (only with driver start). They
+  work only when driver is typed at the system shell prompt (text mode).
+  /Drivers/DRIVERS.CFG names the drivers, their ports and IRQs.
+  On the desktop the Drivers program (System) does the same.
+usb
+  List the USB keyboards, mice, tablets, hubs and disks the USB driver
+  found. BUS is the controller (0-3 UHCI, 4-7 xHCI), PORT the root port,
+  then the port of the hub (2.1). USB disks (bulk-only, SCSI) on xHCI and
+  UHCI become disk 12 and 13 and their volumes are mounted at once (see
+  mount); on UHCI they run at full speed (12 Mbit/s).
+net [action]
+  Show the network; set DHCP or a fixed address.
+  Actions: arp, dhcp, static ADDRESS/BITS GATEWAY [DNS], dns SERVERS|auto,
+  ipv6 on|off, renew. Settings change only when net is typed at the system
+  shell prompt (text mode); they are kept in /Drivers/NETWORK.CFG.
+  The Internet page of Setup on the desktop changes them too.
+  IPv6 addresses come from the router (SLAAC); a DNS server with IPv6 and
+  a port is written [fec0::3]:53.
+  Names in /Drivers/HOSTS come before the DNS servers.
+ping [-4|-6] <host> [count]
+  Check that a computer answers on the network (IPv4 or IPv6).
+  A name is pinged over IPv4 when it has an IPv4 address, unless -6.
+host <name>
+  Show the addresses a name stands for (IPv4 and IPv6).
+fetch [-h] <address> [file]
+  Print or save a web address (HTTP or HTTPS); IPv6 as http://[fec0::2]/.
+  A name with IPv6 and IPv4 addresses is tried on both, IPv6 first.
+  Follows up to 5 redirects, joins chunked answers and unpacks gzip.
+  Text is printed; a file keeps the answer as it came, up to 8 MiB.
+  -h also shows the status line, the headers and the redirects.
+  https:// uses TLS 1.3; the certificate must lead to a root in
+  /Drivers/ROOTS.PEM and name the host, or the connection ends.
+desktop
+  Start the graphical desktop.
+  Runs /GUI/Desktop.bin. Programs in /GUI/Apps appear as icons and in
+  Start (also the Win key); each runs in its own window. Text programs
+  get a console window; kl and SYB1/SYB2 programs run only here.
+  Start > Log out ends the session (in text mode: Exit to shell).
+  The taskbar floats in rounded parts: Start, Search (also Win+S:
+  programs, Setup pages and home files), the programs as icons from
+  the left (drag them to reorder; a running program dropped among the
+  pinned ones gets pinned), the round speaker, and time, date and
+  Show the desktop.
+  SYStore (desktop icon) installs more programs from /Store: Install
+  copies one to /GUI/Apps, Open runs it, Remove deletes it. Every user
+  may install this way, and only this way. Comments stay in SYSTORE in
+  the home folder.
+exit
+  Close a shell started in a Terminal window.

@@ -1,0 +1,8 @@
+/build/
+__pycache__/
+fuzz-crash.bin
+# SYStore's signing key (tools/publish_store.py): never in a repository
+/keys/
+
+# Claude Code's local files
+/.claude/

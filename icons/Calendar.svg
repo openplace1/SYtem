@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Calendar</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FF8A8A"/><stop offset="1" stop-color="#C8262B"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><rect x="16" y="16" width="224" height="224" rx="51"/></clipPath>
+</defs>
+<rect x="16" y="16" width="224" height="224" rx="51" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<g transform="translate(0 4)" opacity="0.16"><rect x="52" y="64" width="152" height="140" rx="22" fill="#000"/><rect x="52" y="64" width="152" height="44" rx="22" fill="#000" opacity="0.18"/><path d="M92 48 V78 M164 48 V78" fill="none" stroke="#000" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/><rect x="72" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="102" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="132" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="162" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="72" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="102" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="132" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="162" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="72" y="176" width="20" height="16" rx="4" fill="#E03131"/><rect x="102" y="176" width="20" height="16" rx="4" fill="#E03131"/><rect x="132" y="176" width="20" height="16" rx="4" fill="#E03131"/><rect x="162" y="176" width="20" height="16" rx="4" fill="#E03131"/></g>
+<rect x="52" y="64" width="152" height="140" rx="22" fill="#fff"/><rect x="52" y="64" width="152" height="44" rx="22" fill="#000" opacity="0.18"/><path d="M92 48 V78 M164 48 V78" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/><rect x="72" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="102" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="132" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="162" y="124" width="20" height="16" rx="4" fill="#E03131"/><rect x="72" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="102" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="132" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="162" y="150" width="20" height="16" rx="4" fill="#E03131"/><rect x="72" y="176" width="20" height="16" rx="4" fill="#E03131"/><rect x="102" y="176" width="20" height="16" rx="4" fill="#E03131"/><rect x="132" y="176" width="20" height="16" rx="4" fill="#E03131"/><rect x="162" y="176" width="20" height="16" rx="4" fill="#E03131"/>
+<rect x="16" y="16" width="224" height="112" fill="url(#gl)"/>
+</g>
+<rect x="17" y="17" width="222" height="222" rx="50" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>

@@ -1,0 +1,63 @@
+# make check and make smoke in an Arch Linux container with the packages the build needs
+# (README: Budowanie i uruchamianie, CI). QEMU uses KVM when the runner gives /dev/kvm and
+# emulates the processor otherwise, which is slower: the timeouts are generous.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    container:
+      image: archlinux:base-devel
+      options: --privileged
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed git nasm grub libisoburn mtools qemu-system-x86 edk2-ovmf \
+            python python-pillow dosfstools e2fsprogs util-linux openssl acpica clang compiler-rt \
+            noto-fonts noto-fonts-emoji ffmpeg
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make -j"$(nproc)"
+      - name: make check
+        run: make check
+      - name: make smoke
+        run: make smoke
+      - name: Logs of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: check-logs
+          path: |
+            build/fuzz/crash-*
+            build/fuzz/*.log
+            fuzz-crash.bin
+          if-no-files-found: ignore
+
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container:
+      image: archlinux:base-devel
+    steps:
+      - name: Packages
+        run: |
+          pacman -Syu --noconfirm --needed git nasm grub libisoburn mtools python python-pillow dosfstools \
+            acpica clang compiler-rt noto-fonts noto-fonts-emoji
+      - uses: actions/checkout@v4
+      - name: make fuzz
+        run: make -j"$(nproc)" && make fuzz FUZZ_TIME=120
+      - name: Inputs that failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: |
+            build/fuzz/crash-*
+            build/fuzz/*.log
+          if-no-files-found: ignore

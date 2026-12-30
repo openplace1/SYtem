@@ -1,0 +1,230 @@
+# Icons for the desktop. "icon NAME" starts one, "color K RRGGBB" gives the color of
+# the character K in its picture, and the rows of the picture follow between | marks,
+# a character for each pixel; spaces and characters without a color are clear.
+# These are the 16x16 buttons of toolbars, such as Notepad's.
+
+icon new
+color # 404858
+color . FFFFFF
+|   ########     |
+|   #......##    |
+|   #......#.#   |
+|   #......####  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   #.........#  |
+|   ###########  |
+|                |
+
+icon open
+color # 8A6418
+color y E0A830
+color Y F8CC58
+|                |
+|                |
+| #####          |
+|#yyyyy#         |
+|#yyyyyy#########|
+|#yyyyyyyyyyyyyy#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|################|
+|                |
+|                |
+
+icon save
+color # 203050
+color b 3A6EC8
+color s C8CCD4
+color w FFFFFF
+|################|
+|#bb#ssssssss#bb#|
+|#bb#ss##ssss#bb#|
+|#bb#ss##ssss#bb#|
+|#bb#ssssssss#bb#|
+|#bbb########bbb#|
+|#bbbbbbbbbbbbbb#|
+|#bbbbbbbbbbbbbb#|
+|#bb##########bb#|
+|#bb#wwwwwwww#bb#|
+|#bb#wwwwwwww#bb#|
+|#bb#wwwwwwww#bb#|
+|#bb#wwwwwwww#bb#|
+|#bb#wwwwwwww#bb#|
+|################|
+|                |
+
+icon cut
+color # 606870
+color r C03030
+|                |
+|   #       #    |
+|   #       #    |
+|    #     #     |
+|    #     #     |
+|     #   #      |
+|     #   #      |
+|      # #       |
+|       #        |
+|      # #       |
+|   rrr   rrr    |
+|  r   r r   r   |
+|  r   r r   r   |
+|  r   r r   r   |
+|   rrr   rrr    |
+|                |
+
+icon copy
+color # 404858
+color . FFFFFF
+| #######        |
+| #.....#        |
+| #.....#        |
+| #..#######     |
+| #..#.....##    |
+| #..#.....#.#   |
+| #..#.....####  |
+| #..#........#  |
+| ####........#  |
+|    #........#  |
+|    #........#  |
+|    #........#  |
+|    #........#  |
+|    ##########  |
+|                |
+|                |
+
+icon paste
+color # 5A3C1C
+color b B07838
+color s A0A8B0
+color . FFFFFF
+color g 9098A8
+|     ####       |
+|  ###ssss###    |
+| #bbbbbbbbbb#   |
+| #b########b#   |
+| #b#......#b#   |
+| #b#.gggg.#b#   |
+| #b#......#b#   |
+| #b#.gggg.#b#   |
+| #b#......#b#   |
+| #b#.ggg..#b#   |
+| #b#......#b#   |
+| #b########b#   |
+| #bbbbbbbbbb#   |
+| ############   |
+|                |
+|                |
+
+icon undo
+color # 3070C0
+|                |
+|                |
+|     #          |
+|    ##          |
+|   #######      |
+|  #########     |
+|   ##########   |
+|    ##    ###   |
+|     #     ##   |
+|           ##   |
+|           ##   |
+|          ##    |
+|        ###     |
+|      ###       |
+|                |
+|                |
+
+icon redo
+color # 3070C0
+|                |
+|                |
+|          #     |
+|          ##    |
+|      #######   |
+|     #########  |
+|   ##########   |
+|   ###    ##    |
+|   ##     #     |
+|   ##           |
+|   ##           |
+|    ##          |
+|     ###        |
+|       ###      |
+|                |
+|                |
+
+icon find
+color # 404858
+color . D8ECFF
+color h 8A5A2A
+|                |
+|   #####        |
+|  #.....#       |
+| #.......#      |
+| #.......#      |
+| #.......#      |
+| #.......#      |
+| #.......#      |
+|  #.....#       |
+|   #####h       |
+|        hh      |
+|         hhh    |
+|          hhh   |
+|           hhh  |
+|            hh  |
+|                |
+
+icon up
+color # 3070C0
+|                |
+|       ##       |
+|      ####      |
+|     ######     |
+|    ########    |
+|   ##########   |
+|  ############  |
+|      ####      |
+|      ####      |
+|      ####      |
+|      ####      |
+|      ####      |
+|      ####      |
+|      ####      |
+|                |
+|                |
+
+icon folder_new
+color # 8A6418
+color y E0A830
+color Y F8CC58
+color + 2A8A3A
+|            ++  |
+|            ++  |
+| #####    ++++++|
+|#yyyyy#   ++++++|
+|#yyyyyy#####++##|
+|#yyyyyyyyyyy++y#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|#YYYYYYYYYYYYYY#|
+|################|
+|                |
+|                |

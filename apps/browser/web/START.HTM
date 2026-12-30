@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Start</title>
+<style>
+body { font-family: system-ui; background: #F6F8FA; color: #1F2328; margin: 0; }
+main { max-width: 760px; margin: 0 auto; padding: 36px 24px; }
+h1 { font-size: 28px; font-weight: normal; margin: 0 0 4px; }
+.lead { color: #59636E; margin: 0 0 24px; }
+form { display: flex; gap: 8px; margin: 0 0 28px; }
+form input[type=search] { flex: 1; font-size: 16px; padding: 6px 8px; border: 1px solid #D0D7DE; }
+form input[type=submit] { font-size: 15px; padding: 6px 16px; }
+h2 { font-size: 15px; color: #59636E; font-weight: bold; margin: 28px 0 10px; }
+.links { display: flex; flex-wrap: wrap; gap: 12px; }
+.links a { display: block; width: 210px; padding: 12px 14px; background: white; border: 1px solid #D0D7DE; text-decoration: none; color: #0969DA; }
+.links a span { display: block; color: #59636E; font-size: 13px; margin-top: 3px; }
+.keys { color: #59636E; font-size: 13px; line-height: 1.7; }
+kbd { font-family: monospace; background: white; border: 1px solid #D0D7DE; padding: 0 4px; }
+</style>
+</head>
+<body>
+<main>
+<h1>SYtem Browser</h1>
+<p class="lead">Web pages with HTML, CSS and JavaScript, web fonts, video and sound.</p>
+<form action="https://en.wikipedia.org/w/index.php" method="get">
+<input type="search" name="search" placeholder="Search Wikipedia" size="40">
+<input type="submit" value="Search">
+</form>
+<h2>Wikipedia</h2>
+<div class="links">
+<a href="https://en.wikipedia.org/wiki/Main_Page">English Wikipedia<span>The Free Encyclopedia</span></a>
+<a href="https://pl.wikipedia.org/wiki/Wikipedia:Strona_g%C5%82%C3%B3wna">Polska Wikipedia<span>Wolna encyklopedia</span></a>
+<a href="https://en.m.wikipedia.org/wiki/Main_Page">Wikipedia mobile<span>Simpler pages for narrow windows</span></a>
+<a href="https://en.wikipedia.org/wiki/Special:Random">Random article<span>Something new each time</span></a>
+</div>
+<h2>Light pages</h2>
+<div class="links">
+<a href="https://lite.duckduckgo.com/lite/">DuckDuckGo Lite<span>Web search without scripts</span></a>
+<a href="https://text.npr.org/">NPR text<span>News in plain pages</span></a>
+<a href="https://example.com/">example.com<span>The smallest test page</span></a>
+<a href="/Docs/ReadMe.txt">README<span>The SYtem guide on this disk</span></a>
+</div>
+<h2>Keys</h2>
+<p class="keys"><kbd>Ctrl+L</kbd> address &nbsp; <kbd>Alt+Left</kbd> back &nbsp; <kbd>Alt+Right</kbd> forward &nbsp;
+<kbd>F5</kbd> reload &nbsp; <kbd>Esc</kbd> stop &nbsp; <kbd>Ctrl+F</kbd> find &nbsp; <kbd>F3</kbd> find again &nbsp;
+<kbd>Ctrl++</kbd> <kbd>Ctrl+-</kbd> <kbd>Ctrl+0</kbd> zoom &nbsp; <kbd>Ctrl+N</kbd> new window &nbsp; <kbd>Ctrl+O</kbd> open a file</p>
+</main>
+</body>
+</html>

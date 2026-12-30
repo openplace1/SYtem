@@ -1,0 +1,109 @@
+SYtem on x86-64
+===============
+
+SYtem is a 64-bit system: the kernel runs in long mode and every program, driver and test is
+an x86-64 program. The i386 version was removed in 2026-11. Programs of the 32-bit SYtem
+(SYB1, SYB2, SYB3 and i386 ELF files) are refused with a message that says so.
+
+Boot
+----
+GRUB loads kernel.elf (an ELF64 file with a Multiboot 1 header) in 32-bit protected mode,
+from BIOS and from UEFI alike (also 32-bit UEFI through GRUB's i386-efi loader). boot.asm
+checks CPUID for long mode ("SYtem needs a 64-bit (x86-64) processor."), maps the first
+4 GiB with 2 MiB pages, turns on PAE, EFER.LME and paging and jumps to 64-bit code, which
+calls kernel_main with the Multiboot magic and information.
+
+Memory
+------
+* The kernel lies at 1 MiB in an identity map of the first 4 MiB (two 2 MiB pages).
+* Programs: 0x00400000 to 0xC0000000, private to each process, made of 4 KiB pages.
+* Physical memory map at 0xC0000000 (2 MiB pages): the kernel uses up to 896 MiB of RAM.
+* Device window at 0xF8000000 (64 MiB): framebuffers and registers; BARs above 4 GiB, such
+  as NVMe under UEFI, get 4 KiB pages there.
+Each process has its own PML4, PDPT and the page directory of the first GiB; the directory
+of the last GiB (physical map and devices) is shared and has no user bit.
+* Rights: the first 4 MiB use 4 KiB pages, so kernel .text is read-only and executable,
+  .rodata read-only and everything else not executable (NX, EFER.NXE from boot.asm); the
+  physical map and the device window carry NX too. CR0.WP is on. SMEP and SMAP are turned
+  on when CPUID leaf 7 has them; kl programs (Ring 0) get pages without the user bit.
+  stac/clac: process_user_range opens program pages after it checked a buffer, the
+  interrupt entry (common_isr) and the end of every system call close them, arch_switch
+  saves RFLAGS with the other callee-saved registers. A page fault at an
+address above 4 GiB is never handled and stops the program.
+
+Every address the kernel or a program uses lies below 4 GiB, so the system calls and the
+program interface (app.h) kept their 32-bit arguments: int 0x80, the number in rax and the
+arguments in rbx, rcx, rdx, rsi and rdi. Pointers in programs are 64 bits wide.
+
+Processor state
+---------------
+The kernel is built with -mgeneral-regs-only -mno-red-zone and never touches the FPU or SSE
+registers. Programs may use SSE: the scheduler saves and restores the FPU/SSE state of every
+process with FXSAVE64/FXRSTOR64 (CR4.OSFXSR and OSXMMEXCPT are set); a new process starts
+with the default control words (FCW 0x037F, MXCSR 0x1F80). The TSS is the 64-bit one, with
+the I/O permission bitmap of Ring 3 drivers after it.
+
+Programs
+--------
+* SYB4 (apps/header.asm): the flat format of the SDK, version 4, BITS 64; its 24-byte header
+  is the same as SYB3's was.
+* ELF: static x86-64 executables (ET_EXEC); the stack at the entry holds 8-byte words (argc,
+  argv, NULL, an empty environment, the auxiliary vector) as in System V x86-64.
+* kl programs still run in Ring 0, called through arch_kernel_start; the old app_api table
+  of SYB1/SYB2 programs (legacy_api) is gone.
+
+Things the port found
+---------------------
+* The heap of programs (apps/lib/heap.c) kept 4-byte alignment and a 16-byte smallest block,
+  while its list links grew to 8 bytes each. Blocks now start 4 bytes before a 16-byte
+  boundary, so data is 16-byte aligned, and the smallest block is 32 bytes.
+* GCC's __builtin_setjmp lost values that live across it on x86-64 (the JS parser saw its
+  saved context as zero after an error). apps/js/jump.h has a real setjmp/longjmp pair.
+* rep movs/stos with a 32-bit count in inline assembly: the instructions count with the
+  whole of rcx, so counts are widened to 64 bits first.
+* The initial stack of a SYB program is 8 bytes off a 16-byte boundary, as if called, so
+  code that keeps SSE values on the stack (movaps) finds them aligned.
+* Pointers make some structures twice as big; the browser test runs with 128 MiB of RAM.
+
+Program addresses above 4 GiB (studied 2026-11, not done)
+----------------------------------------------------------
+Programs still live below 4 GiB. Moving them up is not one change but the end of a
+chain, and doing only part of it would break programs silently (an address cut to 32
+bits points somewhere else), so it waits for its own stage. What holds it below 4 GiB:
+
+1. System calls: syscall_dispatch reads its arguments as uint32_t (a..e), and
+   apps/user_api.c passes every pointer through P(value), a cast to uint32_t. The
+   results come back in eax only (brk, shm_map, mmap give addresses).
+2. Buffers: process_user_range, user_text, shm_covers, process_map_covers and the
+   process fields (stack_low, heap_*, maps, window_base) are uint32_t.
+3. Page tables: vmm.c gives programs PML4 entry 0 only (the first 512 GiB) and inside
+   it the first 3 GiB; the kernel's own parts (physical map, devices) sit at 3-4 GiB,
+   in the middle of the 32-bit range, so program memory cannot simply grow past them.
+4. Structures with 32-bit addresses in the program interface: kernel_* messages,
+   driver_api.h (dma addresses are physical and stay), gui_api.h shared memory ids are
+   ids, not addresses, which helps; app.h's shm_create/shm_map already use uintptr_t.
+5. SYB4 programs link at fixed addresses below 256 MiB and the ELF loader refuses
+   segments above 0x2FEF8000; old programs must keep running unchanged.
+
+Plan, in steps that each keep every existing program working:
+a. Kernel side, no visible change: syscall arguments and every user address in the
+   kernel become 64-bit (uint64_t/uintptr_t); process_user_range rejects addresses
+   above the program's area as today. Old programs only ever pass values below 4 GiB.
+b. A new call convention for programs that ask for it: the ELF note or app_info flag
+   APP_INFO_WIDE tells the loader that the program was built with the new SDK, whose
+   user_api.c passes full 64-bit pointers (CALL without the cast) and reads results
+   from rax. The next free API version (17 or later; 16 is SYS_CPU) marks it.
+c. Page tables: PML4 entries 1..255 (512 GiB - 128 TiB) become program memory for
+   wide programs only; maps, the heap and shared memory of a wide program go there
+   (ASLR with 28+ bits of randomness instead of 14), its segments may stay low.
+d. Tests: ELFTEST and MAPTEST built wide; a check that an old (narrow) program never
+   gets an address above 4 GiB from brk, mmap or shm_map; SECTEST with addresses above
+   4 GiB and with non-canonical ones (0x0000800000000000) refused by every call.
+Risks: every place that stores an address in a uint32_t; the JS engine and the browser
+(NaN boxing or tagged pointers would need checking); drivers' message structures.
+
+What could come later
+---------------------
+* A physical map of all RAM (no 896 MiB limit) in the higher half.
+* Programs and shared memory above 4 GiB (the plan above); system calls with 64-bit
+  arguments by SYSCALL/SYSRET instead of int 0x80.

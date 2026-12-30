@@ -1,0 +1,180 @@
+# Pomoc powłoki po polsku (/System/Languages/HELP_PL.TXT), gdy LANGUAGE=pl w /System/REGION.CFG.
+# Budowa jak w /System/Help.txt: wiersz z użyciem polecenia, pod nim wiersze z dwiema spacjami.
+:before
+  Ścieżki są względne wobec pwd, chyba że zaczynają się od /. Nazwy mogą być długie
+  i mieć spacje (takie ścieżki ujmij w cudzysłów); na FAT i płytach wielkość liter
+  nie ma znaczenia.
+  * i ? pasują do nazw w ostatniej części ścieżki (do 64 wyników).
+  Tab dopełnia polecenie lub nazwę; strzałki w górę i w dół przywołują
+  wcześniejsze wiersze.
+:after
+  Polecenia są wczytywane z /BIN. Ścieżkę do pliku .bin można wpisać bezpośrednio.
+  Wpisz help edit albo help run, by zobaczyć szczegóły.
+help [command]
+  Pokazuje polecenia albo dokładny opis jednego.
+pwd
+  Wypisuje bieżący folder.
+cd [directory]
+  Zmienia folder; bez argumentu wybiera /.
+ls [path|pattern]
+  Wypisuje zawartość folderu albo nazwy pasujące do *.
+cat <file|pattern>
+  Wyświetla pliki tekstowe.
+find [folder] [pattern]
+  Wypisuje nazwy pod folderem (bez niego pod pwd) pasujące do wzorca, np. *.TXT.
+grep [-i] [-n] <text> <file|folder>
+  Wypisuje wiersze z tekstem; -i pomija wielkość liter, -n numeruje wiersze.
+  Folder jest przeszukiwany razem ze wszystkimi folderami pod nim.
+wc <file> ...
+  Liczy wiersze, słowa i bajty.
+head [-n lines] <file>
+  Wypisuje pierwsze wiersze pliku (bez -n 10).
+tail [-n lines] <file>
+  Wypisuje ostatnie wiersze pliku (bez -n 10).
+date
+  Wypisuje datę i godzinę strefy czasowej z /System/REGION.CFG.
+touch <file>
+  Tworzy pusty plik, jeśli go nie ma.
+mkdir <directory>
+  Tworzy folder.
+rm <file|pattern>
+  Usuwa pliki; przyjmuje *.
+rmdir <directory|pattern>
+  Usuwa puste foldery.
+edit <file>
+  Wpisywanie wierszy; sam : zapisuje i kończy (najwyżej 8192 bajty).
+  Najpierw pokazuje istniejący tekst. Nowe wiersze trafiają pod nim.
+  Po każdym wierszu naciśnij Enter; sam : zapisuje i kończy.
+cp <source|pattern> <dest>
+  Kopiuje pliki; wiele źródeł wymaga folderu.
+mv <source|pattern> <dest>
+  Przenosi albo zmienia nazwy plików i folderów.
+run <file>
+  Uruchamia program SYB albo ELF; rodzaj rozpoznaje po treści pliku.
+  Programy to SYB3 (do 768 KiB) albo statyczne ELF; stare pliki SYB1/SYB2
+  wymagają kl. Zobacz README.md i /Docs/SDK.txt.
+disks
+  Pokazuje dyski IDE, SATA, NVMe i RAM, partycje MBR/GPT i woluminy.
+mount [disk partition [letter|/] [ro]] | mount -u letter
+  Pokazuje woluminy (FAT12/16/32, exFAT, ext4), montuje albo odmontowuje jeden.
+fdisk [disk new mbr|gpt | disk add MiB|rest type | disk del n | disk active n]
+  Pokazuje lub zmienia tablice partycji; typ: fat32, exfat, linux, efi albo bios.
+format disk partition|letter fat12|fat16|fat32|fat|exfat|ext4 [label]
+  Tworzy nowy system plików i go montuje.
+fsck disk partition|letter [repair]
+  Sprawdza wolumin FAT, exFAT albo ext4; repair naprawia, co się da.
+install disk [fat32|exfat|ext4] [free] [yes]
+  Instaluje system na dysku (GPT, GRUB dla BIOS-u i UEFI); free zostawia
+  partycje dysku GPT i używa jego wolnego miejsca.
+whoami
+  Pokazuje konto (z kontami zobacz user).
+logout
+  Kończy programy sesji i prosi o logowanie (tylko powłoka systemowa).
+user [add NAME [admin] | remove NAME | password [NAME] | admin NAME yes|no]
+  Wypisuje konta albo nimi zarządza; pierwsze konto jest administratorem.
+zip archive.zip file|folder...
+  Pakuje pliki i foldery (z ich zawartością) do archiwum ZIP.
+unzip archive.zip [folder] | unzip -l archive.zip
+  Rozpakowuje archiwum ZIP albo wypisuje jego zawartość.
+mem
+  Pokazuje pamięć, wolny RAM i liczbę procesów.
+about
+  Pokazuje wersję systemu.
+echo <text>
+  Wypisuje tekst.
+clear
+  Czyści ekran.
+reboot
+  Uruchamia komputer ponownie; tylko w powłoce systemowej.
+halt
+  Zapisuje systemy plików i wyłącza komputer (ACPI); tylko w powłoce
+  systemowej.
+set [NAME=value]
+  Ustawia albo wypisuje zmienne sesji.
+unset NAME
+  Usuwa zmienną sesji.
+atstart [action]
+  Zarządza poleceniami w /ATSTART.TXT.
+  Akcje: list, add <command>, replace N <command>, del N,
+         set NAME=value, unset NAME, edit, clear.
+  Wiersze wykonują się przed pierwszym znakiem zachęty.
+level <file> [kl|app]
+  Ustawia pierścień programu; kl ostrzega i wymaga YES.
+  Wpisz level ŚCIEŻKA kl w powłoce, by wybrać Ring 0.
+  Jądro ostrzega i wymaga YES. Ring 0 ma pełny dostęp.
+  Wpisz level ŚCIEŻKA app, by wybrać Ring 3. Programy ELF działają tylko tam.
+ps
+  Wypisuje procesy z PID, rodzicem, stanem, procesorem i pamięcią.
+kill <pid>
+  Zatrzymuje proces i programy, które uruchomił.
+  Każdy program może zatrzymać programy, które uruchomił, i zwykłe
+  programy. Procesy systemowe i kl zatrzymuje tylko kill wpisane
+  w powłoce systemowej (tryb tekstowy). PID 1 nie da się zatrzymać.
+cpu [pid [procesory|all]]
+  Pokazuje procesory albo to, na których może działać proces,
+  lub to zmienia (np. cpu 12 0,2). Obowiązują zasady kill;
+  sterowniki, programy kl i programy pulpitu zostają na procesorze 0.
+log [text]
+  Pokazuje log systemowy (/SYSTEM/LOG.TXT): brakujące albo uszkodzone
+  pliki danych i inne uwagi programów, najnowsze na końcu. log TEKST
+  dopisuje linię.
+power [suspend]
+  Pokazuje baterię, zasilacz, przycisk zasilania i uśpienie (ACPI).
+  power suspend usypia komputer (S3), gdy w BOOT.CFG jest S3=1;
+  domyślnie jest wyłączone. POWERBUTTON=OFF, SUSPEND albo IGNORE
+  w BOOT.CFG mówi, co robi przycisk zasilania (OFF wyłącza komputer).
+elfinfo <file>
+  Pokazuje segmenty pliku ELF i czy SYtem go uruchomi.
+driver [action name]
+  Wypisuje sterowniki; uruchamia, zatrzymuje albo restartuje jeden.
+  Akcje: start NAZWA [argumenty], stop NAZWA, restart NAZWA, autostart NAZWA
+  (startuje z systemem), manual NAZWA (tylko przez driver start). Działają
+  tylko wpisane w powłoce systemowej (tryb tekstowy).
+  /Drivers/DRIVERS.CFG nazywa sterowniki, ich porty i przerwania.
+  Na pulpicie to samo robi program Sterowniki (System).
+usb
+  Wypisuje klawiatury, myszy, tablety, koncentratory i dyski USB, które
+  znalazł sterownik USB. BUS to kontroler (0-3 UHCI, 4-7 xHCI), PORT to port
+  główny, dalej port koncentratora (2.1). Dyski USB (bulk-only, SCSI) na xHCI
+  i UHCI to dyski 12 i 13, a ich woluminy są od razu montowane (zobacz
+  mount); na UHCI działają z pełną prędkością (12 Mbit/s).
+net [action]
+  Pokazuje sieć; ustawia DHCP albo stały adres.
+  Akcje: arp, dhcp, static ADRES/BITY BRAMA [DNS], dns SERWERY|auto,
+  ipv6 on|off, renew. Ustawienia zmienia tylko net wpisane w powłoce
+  systemowej (tryb tekstowy); są zapisane w /Drivers/NETWORK.CFG.
+  Strona Internet w Ustawieniach pulpitu też je zmienia.
+  Adresy IPv6 przychodzą od routera (SLAAC); serwer DNS z adresem IPv6
+  i portem zapisuje się jako [fec0::3]:53.
+  Nazwy z /Drivers/HOSTS mają pierwszeństwo przed serwerami DNS.
+ping [-4|-6] <host> [count]
+  Sprawdza, czy komputer odpowiada w sieci (IPv4 albo IPv6).
+  Nazwa z adresem IPv4 jest pingowana przez IPv4, chyba że podano -6.
+host <name>
+  Pokazuje adresy, które kryją się za nazwą (IPv4 i IPv6).
+fetch [-h] <address> [file]
+  Wypisuje albo zapisuje adres internetowy (HTTP albo HTTPS); IPv6 jako
+  http://[fec0::2]/. Nazwa z adresami IPv6 i IPv4 jest próbowana na obu,
+  najpierw IPv6.
+  Idzie za najwyżej 5 przekierowaniami, łączy odpowiedzi chunked i rozpakowuje gzip.
+  Tekst jest wypisywany; plik zachowuje odpowiedź w całości, do 8 MiB.
+  -h pokazuje też wiersz stanu, nagłówki i przekierowania.
+  https:// używa TLS 1.3; certyfikat musi prowadzić do głównego w
+  /Drivers/ROOTS.PEM i nazywać host, inaczej połączenie się kończy.
+desktop
+  Uruchamia graficzny pulpit.
+  Uruchamia /GUI/Desktop.bin. Programy z /GUI/Apps są ikonami i pozycjami
+  menu Start (też klawisz Win); każdy działa w swoim oknie. Programy
+  tekstowe dostają okno konsoli; programy kl i SYB1/SYB2 działają tylko tu.
+  Start > Wyloguj kończy sesję (w trybie tekstowym: Wyjdź do powłoki).
+  Pasek zadań unosi się w zaokrąglonych częściach: Start, Szukaj (też Win+S:
+  programy, strony Ustawień i pliki domowe), programy jako ikony od
+  lewej (przeciągnij, by zmienić kolejność; działający program upuszczony
+  między przypięte zostaje przypięty), okrągły głośnik oraz godzina, data i
+  Pokaż pulpit.
+  SYStore (ikona na pulpicie) instaluje kolejne programy z /Store: Zainstaluj
+  kopiuje program do /GUI/Apps, Otwórz go uruchamia, Usuń kasuje. Każdy
+  użytkownik może instalować w ten sposób i tylko w ten sposób. Komentarze
+  zostają w folderze SYSTORE w folderze domowym.
+exit
+  Zamyka powłokę uruchomioną w oknie Terminala.

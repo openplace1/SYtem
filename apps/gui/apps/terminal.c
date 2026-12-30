@@ -1,0 +1,46 @@
+#include "gui.h"
+
+/* /GUI/Apps/Terminal.bin is the shell with this info block: the desktop gives it a console
+   window, which closes when the shell ends with exit. */
+
+APP_INFO = {
+    .magic = APP_INFO_MAGIC,
+    .flags = APP_INFO_CLOSE,
+    .name = "Terminal",
+    .keys = "btsg",
+    .colors = {0x8B949Eu, 0x30363Du, 0x0D1117u, 0x3FB950u},
+    .pixels = {
+        "                                ",
+        "                                ",
+        "                                ",
+        "                                ",
+        "                                ",
+        "   bbbbbbbbbbbbbbbbbbbbbbbbbb   ",
+        "  bttttttttttttttttttttttttttb  ",
+        "  bttttttttttttttttttttttttttb  ",
+        "  bttttttttttttttttttttttttttb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bsssggsssssssssssssssssssssb  ",
+        "  bssssggssssssssssssssssssssb  ",
+        "  bsssssggsssssssssssssssssssb  ",
+        "  bssssssggssssssssssssssssssb  ",
+        "  bsssssggsssssssssssssssssssb  ",
+        "  bssssggssssssssssssssssssssb  ",
+        "  bsssggsssssggggggggssssssssb  ",
+        "  bssssssssssggggggggssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "  bssssssssssssssssssssssssssb  ",
+        "   bbbbbbbbbbbbbbbbbbbbbbbbbb   ",
+        "                                ",
+        "                                ",
+        "                                ",
+        "                                ",
+    },
+};

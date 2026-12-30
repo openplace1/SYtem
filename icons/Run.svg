@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<title>Run</title>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6EE7C0"/><stop offset="1" stop-color="#0A7A5C"/></linearGradient>
+<linearGradient id="gl" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.35"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+<clipPath id="cp"><rect x="16" y="16" width="224" height="224" rx="51"/></clipPath>
+</defs>
+<rect x="16" y="16" width="224" height="224" rx="51" fill="url(#bg)"/>
+<g clip-path="url(#cp)">
+<g transform="translate(0 4)" opacity="0.16"><rect x="48" y="64" width="160" height="128" rx="22" fill="#000" opacity="0.3"/><path d="M84 106 L114 128 L84 150" fill="none" stroke="#000" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/><path d="M128 154 H170" fill="none" stroke="#000" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/></g>
+<rect x="48" y="64" width="160" height="128" rx="22" fill="#fff" opacity="0.3"/><path d="M84 106 L114 128 L84 150" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/><path d="M128 154 H170" fill="none" stroke="#fff" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="16" y="16" width="224" height="112" fill="url(#gl)"/>
+</g>
+<rect x="17" y="17" width="222" height="222" rx="50" fill="none" stroke="#fff" stroke-opacity="0.4" stroke-width="1.5"/>
+</svg>
