@@ -405,7 +405,7 @@ def network_session(iso, disk):
                    ("ping 10.0.2.15 1", ["Reply from 10.0.2.15: time=", "TTL=64"]),
                    ("ping localhost 1", ["Reply from 127.0.0.1", "1 sent, 1 received, 0% lost"]),
                    ("ping 10.0.2.99 1", ["No reply: the host is unreachable.", "1 sent, 0 received, 100% lost"]),
-                   ("ping nowhere", ["ping: nowhere: unknown host."]),
+                   ("ping nowhere.invalid", ["ping: nowhere.invalid: unknown host."]),  # never resolves (RFC 6761)
                    ("net arp", ["10.0.2.2         52:55:0a:00:02:02"]),
                    ("/BIN/NET.BIN static 10.0.2.30/24 10.0.2.2",
                     ["Network settings change only when net is typed at the system shell prompt."]),

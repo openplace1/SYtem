@@ -3271,7 +3271,10 @@ static bool turn_value(const token_t *t, int32_t *out)
     else if (word_is(t->text, t->length, "rad"))
         *out = scale(t->number, 18000, 3142);
     else if (word_is(t->text, t->length, "turn"))
-        *out = t->number * 36;
+    {
+        int64_t turns = (int64_t)t->number * 36; /* hundredths of a degree, kept in range */
+        *out = turns > INT32_MAX ? INT32_MAX : turns < -INT32_MAX ? -INT32_MAX : (int32_t)turns;
+    }
     else
         return false;
     return true;
