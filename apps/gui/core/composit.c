@@ -1,3 +1,4 @@
+#include "log_api.h"
 #include "lib/region.h"
 #include "console.h"
 #include "glass.h"
@@ -382,6 +383,7 @@ static const char *const arrow_shape[20] = {
     "X.X  X..X",  "XX    X..X", "X     X..X", "       X..X", "       X..X",  "        XX",
 };
 
+static void slow_step(const char *what); /* panels.c: GPUDEBUG.CFG slow steps */
 #include "composit/geometry.c"
 #include "composit/windows.c"
 #include "composit/frames.c"

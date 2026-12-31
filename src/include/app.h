@@ -183,6 +183,9 @@ typedef struct
     /* Version 20: the screens of the desktop (gui_api.h gui_screens_t); gui_info gives the
        first screen's size. */
     void (*gui_screens)(gui_screens_t *screens);
+    /* Version 21: discard(address, size) gives the whole pages of the heap inside the range
+       back to the system; they read as zero when touched again (lib/heap.c, free blocks). */
+    int32_t (*discard)(uintptr_t address, uint32_t size);
 } app_api_t;
 
 typedef struct

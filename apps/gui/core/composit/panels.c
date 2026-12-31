@@ -75,12 +75,42 @@ static uint32_t panel_wait(void)
 static void relayout_all(void);
 
 /* The display driver gave the display another size (the panel's native mode) */
+/* GPUDEBUG.CFG's slow steps (GPU.DRV): after a new display the compositor logs its steps and
+   waits after each, and after each picture for a while, so remote access sees the last one
+   before a freeze */
+static uint32_t slow_until;
+
+static void slow_step(const char *what)
+{
+    if (!slow_until || (int32_t)(slow_until - app_api->milliseconds()) <= 0)
+    {
+        slow_until = 0;
+        return;
+    }
+    (void)app_api->log(LOG_ADD, (uintptr_t)what, 0);
+    app_api->sleep(1500);
+}
+
 static void display_changed(void)
 {
+    static char text[256];
+    uint32_t size = 0;
+    slow_until = 0;
+    if (app_api->read_file("/SYSTEM/GPUDEBUG.CFG", (uint8_t *)text, sizeof(text) - 1, &size) == FAT32_OK)
+    {
+        text[size] = '\0';
+        for (const char *p = text; *p; ++p)
+            if (p[0] == 'S' && p[1] == 'L' && p[2] == 'O' && p[3] == 'W')
+                slow_until = app_api->milliseconds() + 20000u;
+    }
+    slow_step("Debug: the display changed; it opens next");
     int old_w = screen_w, old_h = screen_h;
     if (!open_display(screen_w, screen_h))
         (void)open_display(old_w, old_h);
+    slow_step(screen_w == old_w && screen_h == old_h ? "Debug: the display opened at the old size; relayout next"
+                                                     : "Debug: the display opened at a new size; relayout next");
     relayout_all();
+    slow_step("Debug: relaid out; the next picture is drawn");
 }
 
 static void apply_settings(void)

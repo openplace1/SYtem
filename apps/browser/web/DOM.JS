@@ -95,7 +95,23 @@ class Event {
   set cancelBubble(v) { if (v) state(this).stop = true; }
   get isTrusted() { return state(this).trusted; }
   get timeStamp() { return state(this).time; }
-  composedPath() { const s = state(this); return s.dispatching ? s.path.slice() : []; }
+  composedPath() {
+    const s = state(this);
+    if (!s.dispatching) return [];
+    if (!s.shadowed) return s.path.slice();
+    // nodes of closed shadow trees that do not hold the current target stay hidden
+    const cx = s.current && s.current !== G ? handles.get(s.current) : undefined;
+    return s.path.filter(p => {
+      const px = p === G ? undefined : handles.get(p);
+      for (let x = px, hops = 0; x !== undefined && x && hops < 256; ++hops) {
+        const root = treeRootOf(x), info = rootInfo(root);
+        if (!info) return true;
+        if ((info[1] & SHADOW_CLOSED) && !(cx && shadowIncludes(root, cx))) return false;
+        x = info[0];
+      }
+      return true;
+    });
+  }
   preventDefault() { const s = state(this); if (s.cancelable && !s.passive) s.canceled = true; }
   stopPropagation() { state(this).stop = true; }
   stopImmediatePropagation() { const s = state(this); s.stop = s.immediate = true; }
@@ -194,6 +210,9 @@ const BeforeUnloadEvent = eventClass("BeforeUnloadEvent", Event, []);
 const DragEvent = eventClass("DragEvent", MouseEvent, [["dataTransfer", null]]);
 
 const listenerMap = new WeakMap(); // target -> Map(type -> [listener])
+// list -> Map(callback -> 1 bubbling | 2 capturing): pages adding thousands of listeners to one
+// target (wp.pl) made the duplicate search of each addEventListener take seconds
+const listenerIndex = new WeakMap();
 
 function flatten(options) {
   if (typeof options === "boolean") return { capture: options };
@@ -213,7 +232,11 @@ class EventTarget {
     type = str(type);
     let list = map.get(type);
     if (!list) map.set(type, list = []);
-    if (list.some(l => l.callback === callback && l.capture === o.capture)) return;
+    let index = listenerIndex.get(list);
+    if (!index) listenerIndex.set(list, index = new Map());
+    const bit = o.capture ? 2 : 1, had = index.get(callback) || 0;
+    if (had & bit) return;
+    index.set(callback, had | bit);
     const listener = { callback, capture: o.capture, once: o.once, passive: !!o.passive, removed: false };
     list.push(listener);
     if (o.signal) o.signal.addEventListener("abort", () => self.removeEventListener(type, callback, o));
@@ -223,6 +246,10 @@ class EventTarget {
     const map = listenerMap.get(self), capture = flatten(options).capture;
     const list = map && map.get(str(type));
     if (!list) return;
+    const index = listenerIndex.get(list), bit = capture ? 2 : 1, had = index ? index.get(callback) || 0 : 0;
+    if (!(had & bit)) return;
+    if (had & ~bit) index.set(callback, had & ~bit);
+    else index.delete(callback);
     const i = list.findIndex(l => l.callback === callback && l.capture === capture);
     if (i >= 0) {
       list[i].removed = true;
@@ -239,13 +266,22 @@ class EventTarget {
 }
 
 // The parent in the path of events: nodes, then the document, then window
-function eventParent(target) {
+// The window is not on the path of load events (DOM: a document's parent is null for them):
+// the load of each picture would reach the window's capturing load listeners, and pages adding
+// one again until the document is complete (wp.pl) then doubled them at each picture
+// The next target of an event: a slot for what it shows, a host for its shadow root (unless
+// the event is not composed and began in that tree)
+function eventParent(target, type, s) {
   if (target === G) return null;
   const x = handles.get(target);
   if (x === undefined) return null;
+  const slot = n.shadow(4, x);
+  if (slot) return wrap(slot);
   const parent = n.parent(x);
   if (parent) return wrap(parent);
-  if ((n.type(x) & 15) === T_DOCUMENT && x === documentHandle) return G;
+  const host = hostOfRoot(x);
+  if (host) return s && !s.composed && s.originRoot === x ? null : wrap(host);
+  if ((n.type(x) & 15) === T_DOCUMENT && x === documentHandle && type !== "load") return G;
   return null;
 }
 
@@ -322,32 +358,59 @@ function dispatch(target, event) {
   const s = state(event);
   s.dispatching = true;
   s.target = target;
-  const path = [];
-  for (let t = target; t; t = eventParent(t)) path.push(t);
+  const tx = target !== G ? handles.get(target) : undefined;
+  s.originRoot = tx !== undefined ? treeRootOf(tx) : 0;
+  s.shadowed = !!(s.originRoot && hostOfRoot(s.originRoot));
+  const related = s.relatedTarget && s.relatedTarget !== G && handles.has(s.relatedTarget) ? s.relatedTarget : null;
+  const relatedShadowed = !!related && !!hostOfRoot(treeRootOf(handles.get(related)));
+  let path = [];
+  for (let t = target; t; t = eventParent(t, s.type, s)) path.push(t);
+  // What each target sees: event.target (and relatedTarget) of nodes in shadow trees become
+  // their hosts outside them; where both become the same node the event does not go
+  let targets = null, relateds = null;
+  if (s.shadowed || relatedShadowed) {
+    targets = path.map(p => s.shadowed ? retarget(target, p) : target);
+    relateds = path.map(p => related ? retarget(related, p) : null);
+    if (related) {
+      const keep = path.map((p, i) => i === 0 || targets[i] !== relateds[i]);
+      path = path.filter((p, i) => keep[i]);
+      targets = targets.filter((p, i) => keep[i]);
+      relateds = relateds.filter((p, i) => keep[i]);
+    }
+  }
   s.path = path;
   const saved = G.event;
+  const adjust = i => {
+    if (!targets) return;
+    s.target = targets[i];
+    if (related) s.relatedTarget = relateds[i];
+  };
+  const atTarget = i => targets ? targets[i] === path[i] : i === 0;
   try {
-    for (let i = path.length - 1; i > 0 && !s.stop; --i) {
-      s.phase = 1;
+    for (let i = path.length - 1; i >= 0 && !s.stop; --i) {
+      adjust(i);
+      s.phase = atTarget(i) ? 2 : 1;
       G.event = event;
       invoke(path[i], event, s, true);
     }
-    if (!s.stop) {
-      s.phase = 2;
-      invoke(target, event, s, true);
-      if (!s.stop && !s.immediate) invoke(target, event, s, false);
+    for (let i = 0; i < path.length && !s.stop; ++i) {
+      adjust(i);
+      if (atTarget(i)) s.phase = 2;
+      else if (!s.bubbles) continue;
+      else s.phase = 3;
+      if (i === 0 && s.immediate) continue;
+      invoke(path[i], event, s, false);
     }
-    if (s.bubbles)
-      for (let i = 1; i < path.length && !s.stop; ++i) {
-        s.phase = 3;
-        invoke(path[i], event, s, false);
-      }
   } finally {
     G.event = saved;
     s.dispatching = false;
     s.phase = 0;
     s.current = null;
     s.stop = s.immediate = false;
+    // An event from inside a shadow tree does not tell who it was for afterwards
+    if (s.shadowed) s.target = null;
+    else s.target = target;
+    if (related) s.relatedTarget = relatedShadowed ? null : related;
   }
   return !s.canceled;
 }
@@ -417,7 +480,7 @@ function protoFor(x) {
   }
   if (kind === T_TEXT) return Text.prototype;
   if (kind === T_COMMENT) return Comment.prototype;
-  if (kind === T_FRAGMENT) return DocumentFragment.prototype;
+  if (kind === T_FRAGMENT) return hostOfRoot(x) ? ShadowRoot.prototype : DocumentFragment.prototype;
   return Document.prototype;
 }
 
@@ -435,11 +498,115 @@ function isElement(x) { return (n.type(x) & 15) === T_ELEMENT; }
 function isHTML(x) { return n.type(x) === T_ELEMENT; }
 function nodeKind(x) { return n.type(x) & 15; }
 const NODE_TYPES = [9, 1, 3, 8, 11];
-function connected(x) {
-  let top = x;
-  for (let p = n.parent(top); p; p = n.parent(p)) top = p;
-  return top === documentHandle;
+// Shadow roots: the browser keeps them with their hosts. [host, flags] of a root, null for other
+// nodes; a fragment never becomes a shadow root later, so the answer is kept.
+const SHADOW_MANUAL = 1, SHADOW_CLOSED = 8, SHADOW_DELEGATES = 16, SHADOW_CLONABLE = 32, SHADOW_SERIALIZABLE = 64;
+const shadowInfo = new Map();
+function rootInfo(x) {
+  if (nodeKind(x) !== T_FRAGMENT) return null;
+  let info = shadowInfo.get(x);
+  if (info === undefined) {
+    const got = n.shadow(2, x);
+    info = got.length ? got : null;
+    shadowInfo.set(x, info);
+  }
+  return info;
 }
+function hostOfRoot(x) { const info = rootInfo(x); return info ? info[0] : 0; }
+function treeRootOf(x) { for (let p = n.parent(x); p; p = n.parent(p)) x = p; return x; }
+// The parent, or the host of a shadow root
+function hostParent(x) { return n.parent(x) || hostOfRoot(x); }
+// The root of a node through the hosts of shadow roots (DOM: the shadow-including root)
+function shadowRootOf(x) {
+  for (let hops = 0; hops < 256; ++hops) {
+    const top = treeRootOf(x);
+    const host = hostOfRoot(top);
+    if (!host) return top;
+    x = host;
+  }
+  return 0;
+}
+// Whether a is x or holds it, through shadow roots
+function shadowIncludes(a, x) {
+  for (; x; x = hostParent(x)) if (x === a) return true;
+  return false;
+}
+// Elements that may have a shadow root: custom ones and some of HTML
+const shadowHosts = new Set(["article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3",
+  "h4", "h5", "h6", "header", "main", "nav", "p", "section", "span"]);
+function canHostShadow(x) {
+  if (!isHTML(x)) return false;
+  const name = n.name(x);
+  return shadowHosts.has(name) || /^[a-z][^A-Z]*-/.test(name);
+}
+function slotInShadow(x) { return isHTML(x) && n.name(x) === "slot" && !!hostOfRoot(treeRootOf(x)); }
+// What a slot shows: what is assigned to it, or its own children; slots inside count for what
+// they show
+function flattenSlot(x, out, depth) {
+  const assigned = n.shadow(3, x);
+  const list = assigned.length ? assigned : childNodesOf(x).map(c => handle(c))
+    .filter(c => nodeKind(c) === T_ELEMENT || nodeKind(c) === T_TEXT);
+  for (const c of list)
+    if (depth < 64 && slotInShadow(c)) flattenSlot(c, out, depth + 1);
+    else out.push(wrap(c));
+}
+function assignedSlotOf(node) {
+  const slot = n.shadow(4, handle(node));
+  if (!slot) return null;
+  const info = rootInfo(treeRootOf(slot));
+  return info && !(info[1] & SHADOW_CLOSED) ? wrap(slot) : null;
+}
+// slotchange: after a change that may move what slots show, the hosts are looked at once the
+// script is done, and slots that show other nodes now are told
+const slotsTold = new Map(); // slot -> the handles it showed when last looked at
+let slotHosts = null;
+function slotsChanged(x) {
+  if (!x || !n.shadow(7, 0)) return;
+  const hosts = [];
+  if (n.shadow(1, x)) hosts.push(x);
+  const p = n.parent(x);
+  if (p && n.shadow(1, p)) hosts.push(p);
+  const h = hostOfRoot(treeRootOf(x));
+  if (h) hosts.push(h);
+  if (!hosts.length) return;
+  if (!slotHosts) { slotHosts = new Set(); queueMicrotask(checkSlots); }
+  for (const host of hosts) slotHosts.add(host);
+}
+function checkSlots() {
+  const hosts = slotHosts;
+  slotHosts = null;
+  for (const h of hosts) {
+    const r = n.shadow(1, h);
+    if (!r || !connected(h)) continue;
+    for (const slot of n.query(r, "slot", true)) {
+      const now = n.shadow(3, slot).join(",");
+      if (now === (slotsTold.get(slot) ?? "")) continue;
+      slotsTold.set(slot, now);
+      fire(wrap(slot), "slotchange", { bubbles: true });
+    }
+  }
+}
+// getHTML: the browser writes the HTML, with the shadow roots asked for as templates
+function serializeHTML(node, outer, options) {
+  const serializable = !!(options && options.serializableShadowRoots);
+  const listed = options && options.shadowRoots ? Array.from(options.shadowRoots, r => handle(r)).filter(r => r) : [];
+  return n.html(handle(node), outer, serializable, listed);
+}
+// DOM retargeting: a node of a shadow tree is seen from outside it as its host
+function retarget(a, b) {
+  for (let hops = 0; a && a !== G && hops < 256; ++hops) {
+    const ax = handles.get(a);
+    if (ax === undefined) return a;
+    const root = treeRootOf(ax), host = hostOfRoot(root);
+    if (!host) return a;
+    const bx = b && b !== G ? handles.get(b) : undefined;
+    if (bx !== undefined && shadowIncludes(root, bx)) return a;
+    a = wrap(host);
+  }
+  return a;
+}
+// In the page's document
+function connected(x) { return shadowRootOf(x) === documentHandle; }
 // A node in a document belongs to it; what templates hold belongs to a document of their own,
 // without custom elements; other nodes to the document that made them.
 function ownerDocumentHandle(x) {
@@ -718,7 +885,9 @@ function insert(parent, node, child) {
   const was = oldParent && customRegistry.size && connected(handle(oldParent));
   if (oldParent) removed(oldParent, node);
   const previous = cx ? wrap(n.previous(cx)) : wrap(n.last(px));
+  if (oldParent) slotsChanged(handle(oldParent));
   n.insert(px, nx, cx);
+  slotsChanged(px);
   if (was) disconnected([node]);
   if (observers.length)
     queueRecord("childList", parent, { addedNodes: staticList(NodeList.prototype, moved),
@@ -735,7 +904,7 @@ function removed(parent, node) {
   if (focusedWithin(x)) n.focus(0);
 }
 function focusedWithin(x) {
-  for (let f = n.focused(); f; f = n.parent(f)) if (f === x) return true;
+  for (let f = n.focused(); f; f = hostParent(f)) if (f === x) return true;
   return false;
 }
 
@@ -745,6 +914,7 @@ function remove(node) {
   const was = customRegistry.size && connected(p);
   removed(wrap(p), node);
   n.remove(x);
+  slotsChanged(p);
   if (was) disconnected([node]);
   return node;
 }
@@ -765,6 +935,9 @@ function inserted(node) {
     if (n.name(ex) === "script" && isHTML(ex)) prepareScript(e);
     if (n.name(ex) === "video" && isHTML(ex) && !player(e).loaded && (e.hasAttribute("src") || e.querySelector("source")))
       mediaLoad(e);
+    // A frame without an address loads about:blank at once: its load event comes next
+    if (n.name(ex) === "iframe" && isHTML(ex) && !frameIsRemote(e))
+      setTimeout(() => { if (connected(ex)) fire(e, "load", {}); }, 0);
   }
   // Custom elements connect, or are upgraded when defined; not those inside templates
   if (!customRegistry.size) return;
@@ -836,9 +1009,12 @@ class Node extends EventTarget {
     return e.childNodes;
   }
   get ownerDocument() { const x = handle(this); return nodeKind(x) === T_DOCUMENT ? null : wrap(ownerDocumentHandle(x)); }
-  get isConnected() { return connected(handle(this)); }
+  get isConnected() { const top = shadowRootOf(handle(this)); return !!top && (n.type(top) & 15) === T_DOCUMENT; }
   get baseURI() { return documentBase(); }
-  getRootNode() { let x = handle(this); for (let p = n.parent(x); p; p = n.parent(p)) x = p; return wrap(x); }
+  getRootNode(options) {
+    const x = handle(this);
+    return wrap(options && options.composed ? shadowRootOf(x) : treeRootOf(x));
+  }
   hasChildNodes() { return n.first(handle(this)) !== 0; }
   contains(other) {
     if (other === null || other === undefined) return false;
@@ -940,6 +1116,7 @@ function replaceAll(parent, node) {
     if (focusedWithin(handle(c))) n.focus(0);
     n.remove(handle(c));
   }
+  if (old.length) slotsChanged(x);
   if (old.length && customRegistry.size && connected(x)) disconnected(old);
   if (node) insert(parent, node, null);
 }
@@ -1013,7 +1190,7 @@ class Text extends CharacterData {
     if (this.parentNode) insert(this.parentNode, rest, this.nextSibling);
     return rest;
   }
-  get assignedSlot() { return null; }
+  get assignedSlot() { return assignedSlotOf(this); }
 }
 class CDATASection extends Text { }
 class Comment extends CharacterData {
@@ -1030,7 +1207,36 @@ class DocumentFragment extends Node {
   getElementById(id) { return wrap(n.byId(handle(this), str(id))); }
 }
 mixin(DocumentFragment.prototype, parentNode);
-class ShadowRoot extends DocumentFragment { }
+class ShadowRoot extends DocumentFragment {
+  constructor() { illegal(); }
+  get host() { return wrap(hostOfRoot(handle(this))); }
+  get mode() { return rootInfo(handle(this))[1] & SHADOW_CLOSED ? "closed" : "open"; }
+  get delegatesFocus() { return !!(rootInfo(handle(this))[1] & SHADOW_DELEGATES); }
+  get clonable() { return !!(rootInfo(handle(this))[1] & SHADOW_CLONABLE); }
+  get serializable() { return !!(rootInfo(handle(this))[1] & SHADOW_SERIALIZABLE); }
+  get slotAssignment() { return rootInfo(handle(this))[1] & SHADOW_MANUAL ? "manual" : "named"; }
+  get activeElement() {
+    const f = n.focused();
+    if (!f || !connected(f)) return null;
+    const seen = retarget(wrap(f), this);
+    return seen && seen !== G && treeRootOf(handle(seen)) === handle(this) ? seen : null;
+  }
+  get styleSheets() {
+    const x = handle(this), e = extra(this);
+    return e.styleSheets ??= liveList(StyleSheetList.prototype, () =>
+      n.query(x, "style, link[rel~=stylesheet]", true).map(wrap).filter(e => e.sheet).map(e => e.sheet));
+  }
+  get adoptedStyleSheets() { return (extra(this).adopted || []).slice(); }
+  set adoptedStyleSheets(v) { extra(this).adopted = adoptList(v); adoptedChanged(this); }
+  get fullscreenElement() { return null; }
+  get pictureInPictureElement() { return null; }
+  get pointerLockElement() { return null; }
+  elementFromPoint(x, y) { const e = wrap(n.hit(x | 0, y | 0)); return e && retarget(e, this); }
+  elementsFromPoint(x, y) { const e = this.elementFromPoint(x, y); return e ? [e] : []; }
+  getHTML(options) { return serializeHTML(this, false, options); }
+  setHTMLUnsafe(html) { replaceAll(this, parsedInert(n.parse(handle(this.host), nullableStr(html), true))); }
+  getAnimations() { return animationsOf(null, false).filter(a => this.contains(a._effect._target)); }
+}
 
 /* Attributes */
 
@@ -1352,17 +1558,45 @@ class Element extends Node {
   requestFullscreen() { return Promise.reject(domError("NotSupportedError", "Full screen is not supported")); }
   requestPointerLock() { return Promise.reject(domError("NotSupportedError", "Pointer lock is not supported")); }
   attachShadow(init) {
-    const e = extra(this);
-    if (e.shadow) throw domError("NotSupportedError", "The element already has a shadow root");
-    // The shadow tree is kept but not shown: the browser shows the light tree.
-    e.shadow = wrap(n.create(T_FRAGMENT, ""));
-    Object.setPrototypeOf(e.shadow, ShadowRoot.prototype);
-    extra(e.shadow).host = this;
-    if (init && init.mode === "open") e.openShadow = e.shadow;
-    return e.shadow;
+    const x = handle(this);
+    const mode = init && typeof init === "object" ? str(init.mode) : "";
+    if (mode !== "open" && mode !== "closed")
+      throw new TypeError("Failed to execute 'attachShadow' on 'Element': The provided value is not a valid enum value of type ShadowRootMode.");
+    if (!canHostShadow(x))
+      throw domError("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': This element does not support attachShadow");
+    const existing = n.shadow(1, x);
+    if (existing) {
+      // A root the parser made from a template is given to the first script that asks
+      const r = wrap(existing), er = extra(r);
+      if (!er.claimed && !er.attached && r.mode === mode) {
+        er.claimed = true;
+        replaceAll(r, null);
+        return r;
+      }
+      throw domError("NotSupportedError", "Failed to execute 'attachShadow' on 'Element': Shadow root cannot be created on a host which already hosts a shadow tree.");
+    }
+    const flags = (mode === "closed" ? SHADOW_CLOSED : 0) | (init.delegatesFocus ? SHADOW_DELEGATES : 0) |
+      (init.clonable ? SHADOW_CLONABLE : 0) | (init.serializable ? SHADOW_SERIALIZABLE : 0) |
+      (init.slotAssignment === "manual" ? SHADOW_MANUAL : 0);
+    const rx = n.shadow(0, x, flags);
+    if (!rx) throw domError("NotSupportedError", "The element cannot have a shadow root");
+    shadowInfo.set(rx, [x, flags]);
+    const root = wrap(rx);
+    extra(root).attached = true;
+    slotsChanged(x);
+    return root;
   }
-  get shadowRoot() { return extra(this).openShadow || null; }
-  get assignedSlot() { return null; }
+  get shadowRoot() {
+    const r = n.shadow(1, handle(this));
+    return r && !(rootInfo(r)[1] & SHADOW_CLOSED) ? wrap(r) : null;
+  }
+  get assignedSlot() { return assignedSlotOf(this); }
+  setHTMLUnsafe(html) {
+    const x = handle(this);
+    const target = n.name(x) === "template" && isHTML(x) ? this.content : this;
+    replaceAll(target, parsedInert(n.parse(x, nullableStr(html), true)));
+  }
+  getHTML(options) { return serializeHTML(this, false, options); }
   animate(keyframes, options) {
     const a = new Animation(new KeyframeEffect(this, keyframes, options), documentTimeline);
     if (options && typeof options === "object" && options.id !== undefined) a.id = str(options.id);
@@ -1375,8 +1609,6 @@ class Element extends Node {
 }
 mixin(Element.prototype, parentNode);
 mixin(Element.prototype, childNode);
-defineProperty(ShadowRoot.prototype, "host", { get() { return extra(this).host; }, configurable: true });
-defineProperty(ShadowRoot.prototype, "mode", { get() { return "open"; }, configurable: true });
 defineProperty(ShadowRoot.prototype, "innerHTML", {
   get() { return n.html(handle(this), false); },
   set(html) { replaceAll(this, parsedInert(n.parse(0, nullableStr(html)))); }, configurable: true });
@@ -1423,6 +1655,7 @@ const rawTextNames = new Set(["script", "style", "xmp", "iframe", "noembed", "no
 // Attributes with effects beyond the tree
 function attributeChanged(element, name, value) {
   const x = handle(element);
+  if (name === "slot" || (name === "name" && n.name(x) === "slot")) slotsChanged(x);
   if (name === "src" && n.name(x) === "script" && isHTML(x) && value !== null && connected(x))
     prepareScript(element);
   if ((name === "src" || name === "srcset") && n.name(x) === "img" && isHTML(x)) extra(element).failed = false;
@@ -1639,6 +1872,7 @@ class HTMLElement extends Element {
     const w = wrap(n.create(T_ELEMENT, definition.name, false));
     Object.setPrototypeOf(w, new.target.prototype);
     customState.set(w, "custom");
+    n.shadow(6, handle(w));
     return w;
   }
   get style() { return styleOf(this); }
@@ -1696,16 +1930,23 @@ class HTMLElement extends Element {
     finally { e.clicking = false; }
   }
   focus() {
-    if (!this.isConnected || !focusable(this)) return;
-    const old = document.activeElement;
-    if (old === this) return;
-    n.focus(handle(this));
-    focusEvents(old, this);
+    if (!connected(handle(this))) return;
+    // A host whose shadow root delegates the focus gives it to the first element inside
+    let target = this;
+    if (!focusable(this)) {
+      target = delegatedFocus(handle(this), 0);
+      if (!target) return;
+    }
+    const f = n.focused(), old = f && connected(f) ? wrap(f) : null;
+    if (old === target) return;
+    n.focus(handle(target));
+    focusEvents(old, target);
   }
   blur() {
-    if (document.activeElement !== this) return;
+    const f = n.focused();
+    if (!f || (f !== handle(this) && retarget(wrap(f), document) !== this)) return;
     n.focus(0);
-    focusEvents(this, null);
+    focusEvents(wrap(f), null);
   }
   attachInternals() { return { setFormValue() { }, setValidity() { }, checkValidity: () => true, reportValidity: () => true, states: new Set(), form: null, labels: [] }; }
   showPopover() { this.setAttribute("data-popover-open", ""); }
@@ -1722,14 +1963,26 @@ function focusable(element) {
     (name === "a" && element.hasAttribute("href")) || element.hasAttribute("tabindex") ||
     element.hasAttribute("contenteditable") || name === "summary";
 }
+// The first focusable element of the shadow tree of a host that delegates the focus
+function delegatedFocus(x, depth) {
+  const r = n.shadow(1, x);
+  if (!r || depth > 32 || !(rootInfo(r)[1] & SHADOW_DELEGATES)) return null;
+  for (const c of descendants(r, () => true)) {
+    if (!isElement(handle(c))) continue;
+    if (focusable(c)) return c;
+    const inner = delegatedFocus(handle(c), depth + 1);
+    if (inner) return inner;
+  }
+  return null;
+}
 function focusEvents(from, to) {
-  if (from && from.isConnected) {
-    fire(from, "blur", { relatedTarget: to, view: G }, FocusEvent);
-    fire(from, "focusout", { bubbles: true, relatedTarget: to, view: G }, FocusEvent);
+  if (from && connected(handle(from))) {
+    fire(from, "blur", { relatedTarget: to, view: G, composed: true }, FocusEvent);
+    fire(from, "focusout", { bubbles: true, relatedTarget: to, view: G, composed: true }, FocusEvent);
   }
   if (to) {
-    fire(to, "focus", { relatedTarget: from, view: G }, FocusEvent);
-    fire(to, "focusin", { bubbles: true, relatedTarget: from, view: G }, FocusEvent);
+    fire(to, "focus", { relatedTarget: from, view: G, composed: true }, FocusEvent);
+    fire(to, "focusin", { bubbles: true, relatedTarget: from, view: G, composed: true }, FocusEvent);
   }
 }
 
@@ -2239,7 +2492,7 @@ function sheetChanged(sheet) {
     n.sheetText(handle(st.node), st.disabled ? "" : text);
     st.source = n.sheetText(handle(st.node));
   } else st.source = text;
-  if (st.constructed) adoptedChanged();
+  if (st.constructed) sendConstructed(sheet);
 }
 function sheetSource(st) {
   if (st.constructed) return st.source;
@@ -2424,14 +2677,14 @@ class StyleSheet {
     st.disabled = v;
     if (st.node && st.node.localName === "style") sheetChanged(this);
     else if (st.node) { if (v) st.node.setAttribute("disabled", ""); else st.node.removeAttribute("disabled"); }
-    else adoptedChanged();
+    else sendConstructed(this);
   }
 }
 class CSSStyleSheet extends StyleSheet {
   constructor(options = {}) {
     const sheet = Object.create(new.target.prototype);
     sheetState.set(sheet, { node: null, constructed: true, rules: [], source: "", media: options.media ? str(options.media) : "",
-      disabled: !!options.disabled });
+      disabled: !!options.disabled, id: ++constructedCount });
     return sheet;
   }
   get ownerRule() { return null; }
@@ -2473,14 +2726,25 @@ function sheetOf(e) {
   }
   return x.sheet;
 }
-// Sheets made by new CSSStyleSheet and given to document.adoptedStyleSheets: their text goes
-// to the browser as one sheet after the others
-let adopted = [];
-function adoptedChanged() {
-  const text = adopted.filter(s => !sheetState.get(s).disabled)
-    .map(s => { const st = sheetState.get(s); const t = st.rules.map(ruleText).join("\n"); return st.media ? `@media ${st.media} {\n${t}\n}` : t; })
-    .join("\n");
-  n.adoptedText(text);
+// Sheets made by new CSSStyleSheet: the browser gets each one's text by its number, and the
+// numbers of the sheets the document and each shadow root adopted, which come after the others
+let adopted = [], constructedCount = 0;
+function sendConstructed(sheet) {
+  const st = sheetState.get(sheet);
+  const t = st.disabled ? "" : st.rules.map(ruleText).join("\n");
+  n.constructedText(st.id, st.media && t ? `@media ${st.media} {\n${t}\n}` : t);
+}
+function adoptList(v) {
+  const list = Array.from(v);
+  for (const s of list) {
+    const st = sheetState.get(s);
+    if (!st || !st.constructed) throw domError("NotAllowedError", "Can't adopt non-constructed stylesheets.");
+  }
+  return list;
+}
+function adoptedChanged(root) {
+  const list = root ? extra(root).adopted || [] : adopted;
+  n.adopt(root ? handle(root) : 0, list.map(s => sheetState.get(s).id));
 }
 htmlClass("HTMLLinkElement", ["link"], HTMLElement, P => class extends P {
   get relList() { return tokenList(this, "rel"); }
@@ -2490,7 +2754,7 @@ reflect(htmlClasses.HTMLLinkElement, [["href", "href", "u"], ["rel"], ["as"], ["
   ["crossOrigin", "crossorigin"], ["integrity"], ["referrerPolicy", "referrerpolicy"], ["sizes"], ["imageSrcset", "imagesrcset"],
   ["imageSizes", "imagesizes"], ["disabled", "disabled", "b"], ["fetchPriority", "fetchpriority"], ["charset"]]);
 htmlClass("HTMLStyleElement", ["style"], HTMLElement, P => class extends P {
-  get sheet() { return this.isConnected ? sheetOf(this) : null; }
+  get sheet() { return connected(handle(this)) ? sheetOf(this) : null; }
 });
 reflect(htmlClasses.HTMLStyleElement, [["media"], ["type"], ["disabled", "disabled", "b"]]);
 htmlClass("HTMLMetaElement", ["meta"]); reflect(htmlClasses.HTMLMetaElement, [["name"], ["content"], ["httpEquiv", "http-equiv"], ["charset"], ["media"]]);
@@ -3144,9 +3408,25 @@ htmlClass("HTMLDialogElement", ["dialog"], HTMLElement, P => class extends P {
   set returnValue(v) { extra(this).returnValue = str(v); }
 });
 htmlClass("HTMLSlotElement", ["slot"], HTMLElement, P => class extends P {
-  assignedNodes() { return []; }
-  assignedElements() { return []; }
-  assign() { }
+  assignedNodes(options) {
+    const x = handle(this);
+    if (!(options && options.flatten)) return n.shadow(3, x).map(wrap);
+    const out = [];
+    if (slotInShadow(x)) flattenSlot(x, out, 0);
+    return out;
+  }
+  assignedElements(options) { return this.assignedNodes(options).filter(e => isElement(handle(e))); }
+  assign(...nodes) {
+    const x = handle(this);
+    n.shadow(5, x, 0);
+    for (const node of nodes) {
+      const y = node && handles.get(node);
+      if (y === undefined || (nodeKind(y) !== T_ELEMENT && nodeKind(y) !== T_TEXT))
+        throw new TypeError("Failed to execute 'assign' on 'HTMLSlotElement': The provided value is not of type '(Element or Text)'.");
+      n.shadow(5, x, y);
+    }
+    slotsChanged(x);
+  }
 });
 reflect(htmlClasses.HTMLSlotElement, [["name"]]);
 htmlClass("HTMLDataElement", ["data"]); reflect(htmlClasses.HTMLDataElement, [["value"]]);
@@ -3219,6 +3499,7 @@ function upgrade(e, definition) {
     const result = Reflect.construct(definition.C, []);
     if (result !== e) throw domError("InvalidStateError", "The constructor of a custom element returned another object");
     customState.set(e, "custom");
+    n.shadow(6, handle(e));
   } catch (error) {
     customState.set(e, "failed");
     report(error);
@@ -3361,7 +3642,7 @@ class Document extends Node {
   get webkitVisibilityState() { return "visible"; }
   get prerendering() { return false; }
   get wasDiscarded() { return false; }
-  get activeElement() { const f = n.focused(); return f && connected(f) ? wrap(f) : this.body; }
+  get activeElement() { const f = n.focused(); return f && connected(f) ? retarget(wrap(f), this) : this.body; }
   hasFocus() { return true; }
   get forms() { return makeList(HTMLCollection.prototype, () => n.byTag(handle(this), "form", true).map(wrap)); }
   get images() { return makeList(HTMLCollection.prototype, () => n.byTag(handle(this), "img", true).map(wrap)); }
@@ -3379,13 +3660,8 @@ class Document extends Node {
   get adoptedStyleSheets() { return handle(this) === documentHandle ? adopted.slice() : []; }
   set adoptedStyleSheets(v) {
     if (handle(this) !== documentHandle) return;
-    const list = Array.from(v);
-    for (const s of list) {
-      const st = sheetState.get(s);
-      if (!st || !st.constructed) throw domError("NotAllowedError", "Can't adopt non-constructed stylesheets.");
-    }
-    adopted = list;
-    adoptedChanged();
+    adopted = adoptList(v);
+    adoptedChanged(null);
   }
   get defaultView() { return handle(this) === documentHandle ? G : null; }
   get location() { return handle(this) === documentHandle ? location : null; }
@@ -3461,15 +3737,15 @@ class Document extends Node {
     return copy;
   }
   adoptNode(node) { if (node.parentNode) remove(node); return node; }
-  elementFromPoint(x, y) { return wrap(n.hit(x | 0, y | 0)); }
+  elementFromPoint(x, y) { return retarget(wrap(n.hit(x | 0, y | 0)), this); }
   elementsFromPoint(x, y) { const out = []; for (let e = this.elementFromPoint(x, y); e; e = e.parentElement) out.push(e); return out; }
   caretRangeFromPoint() { return null; }
   caretPositionFromPoint() { return null; }
   getSelection() { return selection; }
-  write(...parts) { documentWrite(parts.join("")); }
-  writeln(...parts) { documentWrite(parts.join("") + "\n"); }
-  open() { return this; }
-  close() { }
+  write(...parts) { if (this === document) documentWrite(parts.join("")); else frameWrite(this, parts.join("")); }
+  writeln(...parts) { this.write(parts.join("") + "\n"); }
+  open() { if (this !== document) frameOpen(this); return this; }
+  close() { if (this !== document) frameClose(this); }
   execCommand() { return false; }
   queryCommandSupported() { return false; }
   queryCommandEnabled() { return false; }
@@ -3511,6 +3787,31 @@ const implementation = {
 };
 
 // document.write while the page loads puts the HTML after the script that writes it.
+// write in the document of a frame without an address: what open began replaces its tree as it
+// comes, and close ends it with the frame's load event. Its scripts do not run.
+function frameOpen(doc) {
+  const e = extra(doc);
+  e.written = "";
+  for (let c = doc.firstChild; c; c = doc.firstChild) doc.removeChild(c);
+}
+function frameWrite(doc, html) {
+  const e = extra(doc);
+  if (e.written === undefined) frameOpen(doc);
+  e.written += html;
+  const parsed = parsedInert(n.parseDocument(e.written));
+  const fresh = parsed.documentElement;
+  if (!fresh) return;
+  for (let c = doc.firstChild; c; c = doc.firstChild) doc.removeChild(c);
+  doc.appendChild(fresh);
+}
+function frameClose(doc) {
+  const e = extra(doc);
+  if (e.written === undefined) return;
+  e.written = undefined;
+  const frame = frameOfDocument.get(doc);
+  if (frame) setTimeout(() => fire(frame, "load", {}), 0);
+}
+
 function documentWrite(html) {
   const script = wrap(n.current());
   const parent = script && script.parentNode ? script.parentNode : document.body;
@@ -3856,7 +4157,7 @@ function moduleScript(src, text) {
 // As in browsers, a graph that did not come gives the element an error event; errors of
 // parsing, resolving, linking and evaluating go to window, and an external script still loaded
 function executeModule(element, result, external) {
-  if (fetchFailures.has(result.error)) { fire(element, "error", {}); return; }
+  if (fetchFailures.has(result.error)) { n.report(2, result.error.message); fire(element, "error", {}); return; }
   if (result.error !== undefined) report(result.error);
   else try {
     n.moduleLink(result.record);
@@ -4744,9 +5045,19 @@ function remoteWindow(key, link, element) {
 function parentWindow() { return n.embedded() ? remoteWindow("parent", [1, 0], null) : G; }
 function siblingWindow(name) { return remoteWindow("sibling:" + name, [4, name], null); }
 function topWindow() { const d = n.embedded(); return d === 0 ? G : d === 1 ? parentWindow() : remoteWindow("top", [2, 0], null); }
+// As in HTML, a frame with srcdoc, or an empty src (which src reads as the page's address),
+// shows about:blank; others with an http(s) address load in a process of their own
+function frameIsRemote(element) {
+  const src = (element.getAttribute("src") || "").trim();
+  return !element.hasAttribute("srcdoc") && src !== "" && /^https?:/i.test(element.src);
+}
+// Documents of frames without an address: frames in them have windows too
+const blankDocuments = new WeakSet();
+const frameOfDocument = new WeakMap(); // their document -> the iframe element
 function frameWindow(element) {
-  if (!element.isConnected) return null;
-  return /^https?:/i.test(element.src) ? remoteWindow(element, [0, handle(element)], element) : blankWindow(element);
+  const top = shadowRootOf(handle(element));
+  if (top !== documentHandle && !blankDocuments.has(wrap(top))) return null;
+  return frameIsRemote(element) ? remoteWindow(element, [0, handle(element)], element) : blankWindow(element);
 }
 // A frame without an address (about:blank, srcdoc) has the page's origin: its window is reached
 // at once, with a document of its own and the page's globals (String, Array...)
@@ -4756,6 +5067,8 @@ function blankWindow(element) {
   if (w) return w;
   w = Object.create(G);
   const doc = implementation.createHTMLDocument("");
+  blankDocuments.add(doc);
+  frameOfDocument.set(doc, element);
   const location = Object.create(null);
   const values = { href: "about:blank", protocol: "about:", host: "", hostname: "", port: "", pathname: "blank",
     search: "", hash: "", origin: G.location.origin, ancestorOrigins: [] };
@@ -5132,7 +5445,7 @@ class ResizeObserver {
   _check() {
     const entries = [];
     for (const [target, before] of this._targets) {
-      const g = target.isConnected ? geometry(target) : null;
+      const g = connected(handle(target)) ? geometry(target) : null;
       const width = g ? g[4] : 0, height = g ? g[5] : 0, now = width + " " + height;
       if (now === before) continue;
       this._targets.set(target, now);
@@ -5384,7 +5697,8 @@ let animationFrame = 0;
 function animationTick() {
   animationFrame = 0;
   for (const a of [...runningAnimations]) a._update();
-  if ([...runningAnimations].some(a => a.playState === "running")) animationFrame = G.requestAnimationFrame(animationTick);
+  // _update wakes the next frame itself; asking here as well would double the frames each time
+  if ([...runningAnimations].some(a => a.playState === "running")) wakeAnimations();
 }
 function wakeAnimations() { if (!animationFrame) animationFrame = G.requestAnimationFrame(animationTick); }
 let animationSerial = 0;

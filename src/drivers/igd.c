@@ -13,6 +13,7 @@
 #include "klog.h"
 #include "pmm.h"
 #include "process_api.h"
+#include "session.h"
 #include "timer.h"
 #include "video.h"
 #include "vmm.h"
@@ -371,6 +372,7 @@ static uint32_t mbps(uint64_t bytes, uint64_t cycles)
 /* The GTT after the firmware's graphics memory: the kernel maps pages of RAM there for the GPU
    (gtt_space.h). Entries given back point at a zeroed scratch page, as in i915, so a late
    read of the GPU finds zeros instead of someone's memory. */
+#define GTT_GUARD_PAGES 1u
 static gtt_space_t gtt_space;
 static uint32_t gtt_scratch;     /* physical */
 static bool gtt_ready;
@@ -398,6 +400,23 @@ static bool gtt_setup(void)
     uint32_t *zero = phys_to_virt(gtt_scratch);
     for (uint32_t i = 0; i < GTT_PAGE / 4u; ++i)
         zero[i] = 0;
+    /* Every entry of the space points at the scratch page before the first mapping, as i915
+       clears its GTT: the firmware leaves them as it likes, and a read a little past a surface
+       (the display's prefetch at the end of a 1920x1080 buffer of exactly 2025 pages) through
+       such an entry froze the laptop */
+    volatile uint32_t *entry = gtt_entries();
+    uint32_t scratch = gtt_entry(gtt_scratch, GTT_TYPE_UNCACHED), valid = 0;
+    for (uint32_t i = start; i < end; ++i)
+    {
+        valid += entry[i] & 1u;
+        entry[i] = scratch;
+    }
+    (void)entry[end - 1u];
+    char text[120], *out = text, *text_end = text + sizeof(text);
+    out = put_number(put_text(out, text_end, "GTT: "), text_end, end - start, false);
+    out = put_number(put_text(out, text_end, " entries after the firmware's memory point at a zeroed page now; "), text_end, valid, false);
+    put_text(out, text_end, " of them were valid before");
+    klog_add("Video", text);
     gtt_space_init(&gtt_space, start, end);
     gtt_ready = true;
     return true;
@@ -408,13 +427,17 @@ static uint32_t gtt_map(const uint32_t *frames, uint32_t count, uint32_t type)
 {
     if (!gtt_setup())
         return 0;
-    uint32_t first = gtt_space_take(&gtt_space, count);
+    /* one more page that stays the scratch page: what reads past the end finds zeros, not the
+       next mapping */
+    uint32_t first = gtt_space_take(&gtt_space, count + GTT_GUARD_PAGES);
     if (!first)
         return 0;
     volatile uint32_t *entry = gtt_entries() + first;
     for (uint32_t i = 0; i < count; ++i)
         entry[i] = gtt_entry(frames[i], type);
-    (void)entry[count - 1]; /* the writes reach the GTT before the GPU is told */
+    for (uint32_t i = count; i < count + GTT_GUARD_PAGES; ++i)
+        entry[i] = gtt_entry(gtt_scratch, GTT_TYPE_UNCACHED);
+    (void)entry[count + GTT_GUARD_PAGES - 1u]; /* the writes reach the GTT before the GPU is told */
     return first;
 }
 
@@ -634,6 +657,7 @@ static uint32_t surface_map(uint32_t shm, const uint32_t *frames, uint32_t pages
         uint32_t first = free_slot ? gtt_map(frames, pages, GTT_TYPE_SNOOPED) : 0;
         if (first)
         {
+            session_trace("gpu surface mapped: shm pages first", shm, pages, first);
             *free_slot = (surface_t){.shm = shm, .first = first, .pages = pages, .used = surface_clock};
             return first;
         }
@@ -888,7 +912,9 @@ int32_t igd_gpu_draw(const gpu_draw_t *request, igd_frames_fn frames_of, void *w
             return error;
     }
     clock_busy();
+    session_trace("gpu draw: w h ops", target.width, target.height, request->count);
     int result = render_draw(&render, &target, ops, request->count, 100);
+    session_trace("gpu draw done: result pitch gtt", (uint32_t)result, target.pitch, target.gtt);
     if (result == RENDER_OK)
     {
         ++draw_requests;
@@ -941,7 +967,9 @@ int32_t igd_gpu_lens(const gpu_lens_t *request, igd_frames_fn frames_of, void *w
     if (error)
         return error;
     clock_busy();
+    session_trace("gpu lens: w h, 0", target.width, target.height, 0);
     int result = render_draw(&render, &target, &op, 1, 100);
+    session_trace("gpu lens done: result pitch gtt", (uint32_t)result, target.pitch, target.gtt);
     if (result == RENDER_OK)
     {
         if (!lens_requests++)
@@ -1224,15 +1252,25 @@ static void clock_busy(void)
         gpu_clock_busy(&gpu_clock, &clock_io, timer_milliseconds());
 }
 
+_Static_assert(ACCEL_AREA_BYTES <= DEVICE_GPU_AREA_SIZE, "the GPU's area fits its window");
+
 /* The ring after the flipping buffers (offset area_gtt in the aperture, mapped at area) */
 static void accel_begin(uint32_t first, uint32_t total)
 {
     accel_on = false;
     if (!accel_wanted || accel_broken)
         return;
+    /* The processor reaches the area through its own window, not through the display's
+       mapping: the extended desktop maps its buffer there instead of the flipping buffers, and
+       a buffer smaller than them left the ring unmapped (the laptop froze at the next request
+       of a program; a bigger one let the ring's writes land in the picture) */
+    uint64_t area_physical = (uint64_t)(card->bars[2] & ~0xFu) + first + total;
+    if (!vmm_map_device(DEVICE_GPU_AREA, area_physical, ACCEL_AREA_BYTES))
+        return;
+    (void)vmm_device_write_combine(DEVICE_GPU_AREA, ACCEL_AREA_BYTES);
     accel_ops = (accel_ops_t){.read = accel_read, .write = accel_write, .cycles = accel_cycles,
                               .cycles_per_ms = timer_cycles_per_ms(),
-                              .area = (volatile uint8_t *)(uintptr_t)(DEVICE_BASE + total),
+                              .area = (volatile uint8_t *)(uintptr_t)(DEVICE_BASE + DEVICE_GPU_AREA),
                               .area_gtt = first + total, .low = first, .high = first + total + ACCEL_AREA_BYTES,
                               .readable = gtt_readable, .writable = gtt_writable};
     if (!accel_ops.cycles_per_ms)
@@ -1425,7 +1463,7 @@ bool igd_flip_begin(void)
         return refuse("Page flipping off: no plane shows the framebuffer from its start");
     uint32_t bytes = pitch * height, step = flip_buffer_bytes(bytes);
     uint64_t total = (uint64_t)step * FLIP_BUFFERS;
-    if ((uint64_t)first + total > aperture_size || total > DEVICE_FRAMEBUFFER_SIZE)
+    if ((uint64_t)first + total > aperture_size || total > DEVICE_GPU_AREA)
         return refuse("Page flipping off: no room for three buffers in the aperture");
     /* the firmware maps its graphics memory from the aperture's start: the buffers stay in it */
     if ((uint64_t)first + total > (uint64_t)stolen_mib() * 1024u * 1024u)
@@ -1444,7 +1482,7 @@ bool igd_flip_begin(void)
     /* the acceleration's area right after: the same checks, else flipping goes on without it */
     uint64_t room = total + ACCEL_AREA_BYTES;
     uint64_t room_memory = 0;
-    bool area = accel_wanted && !accel_broken && !(*at(DSPCNTR(pipe)) & DSP_TILED) && (uint64_t)first + room <= aperture_size && room <= DEVICE_FRAMEBUFFER_SIZE &&
+    bool area = accel_wanted && !accel_broken && !(*at(DSPCNTR(pipe)) & DSP_TILED) && (uint64_t)first + room <= aperture_size &&
                 (uint64_t)first + room <= (uint64_t)stolen_mib() * 1024u * 1024u &&
                 (uint64_t)first / 4096u + room / 4096u <= gtt_bytes / 4u &&
                 flip_gtt_linear(entries, (uint32_t)(room / 4096u), &room_memory) && room_memory == memory &&
@@ -1454,9 +1492,7 @@ bool igd_flip_begin(void)
         klog_add("Video", "GPU acceleration off: no checked graphics memory after the flipping buffers");
         accel_state = 3;
     }
-    if (area && !video_kernel_span((uint32_t)room))
-        area = false;
-    if (!area && !video_kernel_span((uint32_t)total))
+    if (!video_kernel_span((uint32_t)total)) /* the area has its own window (accel_begin) */
         return refuse("Page flipping off: the buffers could not be mapped");
     flip_setup(&flip, width, height, first, bytes);
     drawn = 0; /* buffer 0, the firmware's framebuffer, was not drawn by the flipping: never a
@@ -1768,7 +1804,7 @@ static void extend_end(void)
     klog_add("Video", "Extended desktop: off");
 }
 
-int32_t igd_extend(uint32_t layout, uint32_t width, uint32_t height)
+int32_t igd_extend(uint32_t layout, uint32_t width, uint32_t height, bool plane_a_off)
 {
     if (!card)
         return PROCESS_NO_SUCH;
@@ -1779,7 +1815,7 @@ int32_t igd_extend(uint32_t layout, uint32_t width, uint32_t height)
         return PROCESS_INVALID;
     uint32_t source = *at(PIPEASRC);
     if (!extend_plan((source >> 16) + 1u, (source & 0xFFFFu) + 1u, width, height, layout - 1u, &extend) ||
-        extend.bytes > DEVICE_FRAMEBUFFER_SIZE)
+        extend.bytes > DEVICE_GPU_AREA)
         return PROCESS_INVALID;
     uint32_t got = 0;
     while (got < extend.pages && (extend_frames[got] = pmm_alloc()) != 0)
@@ -1825,8 +1861,9 @@ int32_t igd_extend(uint32_t layout, uint32_t width, uint32_t height)
     extend_saved[3] = *at(DSPTILEOFF(0));
     extend_saved[4] = *at(DSPSURF(0));
     uint32_t control = extend_saved[0] & ~DSP_TILED;
-    /* only the monitor: plane A goes dark (the panel is off; its rows would not fit the stride) */
-    *at(DSPCNTR(0)) = extend.layout == EXTEND_MONITOR ? control & ~DSP_ENABLE : control;
+    /* only the monitor: plane A keeps scanning the buffer's top left corner for the dark panel
+       (a plane turned off while its pipe runs froze the laptop; plane_a_off tries that again) */
+    *at(DSPCNTR(0)) = extend.layout == EXTEND_MONITOR && plane_a_off ? control & ~DSP_ENABLE : control;
     *at(DSPSTRIDE(0)) = extend.pitch;
     *at(DSPLINOFF(0)) = extend.layout == EXTEND_MONITOR ? 0 : extend.offset_a;
     *at(DSPTILEOFF(0)) = 0;

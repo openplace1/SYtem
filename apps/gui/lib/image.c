@@ -7,6 +7,7 @@
    not fit its 1 MiB window. The decoders are weak here, so other programs keep BMP only. */
 #pragma weak picture_decode
 #pragma weak picture_free
+#pragma weak picture_decode_small
 
 #define IMAGE_FILE_LIMIT (16u * 1024u * 1024u)
 #define IMAGE_SIDE_LIMIT 4096
@@ -30,10 +31,13 @@ bool image_formats(void)
 }
 
 /* A picture of the decoders into shared memory; what is see-through lies over a checkerboard */
-static const char *decoded(const uint8_t *bytes, uint32_t size, gui_image_t *image)
+static const char *decoded(const uint8_t *bytes, uint32_t size, int width, int height, gui_image_t *image)
 {
     picture_t picture = {0};
-    int32_t result = picture_decode(bytes, size, 4u * 1024u * 1024u, &picture);
+    int32_t result = width > 0 && height > 0 && picture_decode_small
+                         ? picture_decode_small(bytes, size, 4u * 1024u * 1024u, (uint32_t)width,
+                                                (uint32_t)height, &picture)
+                         : picture_decode(bytes, size, 4u * 1024u * 1024u, &picture);
     if (result == PICTURE_TOO_BIG)
         return "The picture has more than 4 million pixels.";
     if (result == PICTURE_NO_MEMORY)
@@ -73,7 +77,19 @@ static const char *decoded(const uint8_t *bytes, uint32_t size, gui_image_t *ima
     return error;
 }
 
+static const char *load(const char *path, int width, int height, gui_image_t *image);
+
 const char *image_load(const char *path, gui_image_t *image)
+{
+    return load(path, 0, 0, image);
+}
+
+const char *image_load_small(const char *path, int width, int height, gui_image_t *image)
+{
+    return load(path, width, height, image);
+}
+
+static const char *load(const char *path, int width_wanted, int height_wanted, gui_image_t *image)
 {
     *image = (gui_image_t){0};
     fat32_entry_t entry;
@@ -95,7 +111,7 @@ const char *image_load(const char *path, gui_image_t *image)
         error = "The picture cannot be read.";
     else if ((entry.size < 54 || bytes[0] != 'B' || bytes[1] != 'M') && picture_decode)
     {
-        error = decoded(bytes, entry.size, image);
+        error = decoded(bytes, entry.size, width_wanted, height_wanted, image);
         (void)app_api->shm_unmap((uint32_t)raw);
         return error;
     }
@@ -242,9 +258,9 @@ bool image_thumbnail(const char *path, uint32_t *target, int width, int height, 
         return false;
     if ((count != sizeof(header) || header[0] != 'B' || header[1] != 'M') && picture_decode)
     {
-        /* another kind: decoded whole, then made small */
+        /* another kind: decoded (big JPEG files at 1/8 of their sides), then made small */
         gui_image_t picture;
-        if (image_load(path, &picture))
+        if (image_load_small(path, width, height, &picture))
             return false;
         image_scale(&picture, target, width, height, stride);
         image_free(&picture);

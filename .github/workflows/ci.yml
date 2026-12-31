@@ -19,7 +19,7 @@ jobs:
       - name: Packages
         run: |
           pacman -Syu --noconfirm --needed git nasm grub libisoburn mtools qemu-system-x86 edk2-ovmf \
-            python python-pillow dosfstools e2fsprogs util-linux openssl acpica clang compiler-rt \
+            python python-pillow python-numpy dosfstools e2fsprogs util-linux openssl acpica clang compiler-rt \
             noto-fonts noto-fonts-emoji ffmpeg
       - uses: actions/checkout@v4
       - name: Build
@@ -47,7 +47,7 @@ jobs:
     steps:
       - name: Packages
         run: |
-          pacman -Syu --noconfirm --needed git nasm grub libisoburn mtools python python-pillow dosfstools \
+          pacman -Syu --noconfirm --needed git nasm grub libisoburn mtools python python-pillow python-numpy dosfstools \
             acpica clang compiler-rt noto-fonts noto-fonts-emoji
       - uses: actions/checkout@v4
       - name: make fuzz

@@ -27,8 +27,10 @@ bool browser_sheet_loaded(const node_t *link); /* the sheet of a link element ca
 const char *browser_sheet_source(const node_t *node, uint32_t *size);
 /* The whole text of a style element's sheet after insertRule or deleteRule */
 void browser_sheet_override(const node_t *node, const char *text, uint32_t size);
-/* The text of document.adoptedStyleSheets */
-void browser_adopted_sheets(const char *text, uint32_t size);
+/* Sheets of scripts (new CSSStyleSheet) by the number DOM.JS gives them: their text, and the
+   ones the document (root 0) or a shadow root adopted, in order */
+void browser_constructed_sheet(uint32_t id, const char *text, uint32_t size);
+void browser_adopt(const node_t *root, const uint32_t *ids, uint32_t count);
 node_t *browser_focus(void);
 void browser_set_focus(node_t *node); /* 0 takes the focus away */
 void browser_navigate(const char *url, bool replace);

@@ -219,7 +219,7 @@ def viewer_session(iso, demo_disk, temporary):
         time.sleep(2)
         qmp.key("meta_l+r")
         time.sleep(2)
-        qmp.type("/GUI/Apps/Viewer.bin /PICTURES/WALLPAPR/CITY.BMP\n")
+        qmp.type("/GUI/Apps/Viewer.bin /PICTURES/WALLPAPR/CITY.JPG\n")
         qmp.move(qmp.size[0] - 10, qmp.size[1] // 2)
         found = []
 
@@ -523,7 +523,7 @@ def remote_session(iso, demo_disk, temporary):
     try:
         read_until(process, b"sytem:/> ", 60)
         qmp = Qmp(qmp_path)
-        type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+        put_settings(process)
         type_line(process, "cp /Docs/Guide.txt /GUI/REMOTE.CFG")
         process.stdin.write(b"desktop\n")
         process.stdin.flush()

@@ -49,7 +49,10 @@ się razem z oknem. Silnik stron:
 - CSS z `<style>`, `<link rel=stylesheet>`, `@import` i `style=""`: selektory
   z atrybutami, kombinatorami i pseudoklasami (`:not()`, `:is()`, `:where()`,
   `:has()`, `:nth-child()` i inne), kaskada z `!important`, `inherit`,
-  `initial`, `unset` i `revert`, `var()`, `calc()`, `@media` i `@supports`.
+  `initial`, `unset` i `revert`, `var()`, `calc()`, `@media` i `@supports`
+  (`prefers-reduced-motion: reduce` pasuje, gdy animacje systemu są wyłączone).
+  Puste `:is()` i `:where()` (albo z samymi nieznanymi selektorami) nie pasują
+  do niczego, jak w innych przeglądarkach.
   Stany `:hover`, `:active`, `:focus`, `:focus-within` i `:target` zmieniają
   style na bieżąco: przeglądarka liczy na nowo tylko elementy, które o stan
   pytają, i przemalowuje stronę, a układa ją od nowa tylko wtedy, gdy zmienił
@@ -70,7 +73,10 @@ się razem z oknem. Silnik stron:
   podkreślenia, znaczniki list i `<summary>`, pola formularzy i obrazki z
   `object-fit` i `object-position`. `mask-image` z gradientami ściemnia
   element tak jak w innych przeglądarkach (np. zanikający tekst przed
-  „…więcej”); maska z obrazkiem nie jest rysowana, a tło pod nią znika.
+  „…więcej”), a maska z obrazkiem (pierwszym w `mask-image`, z `mask-size`,
+  `mask-position` i `mask-repeat` albo skrótem `mask`) wycina kształt
+  elementu, np. ikony Wikipedii; dopóki obrazek się nie wczyta, elementu nie
+  widać, jak w innych przeglądarkach.
 - Przewijane elementy (`overflow: auto`/`scroll`, osobno w poziomie i w
   pionie) z kółkiem myszy i własnym paskiem przewijania; `overflow` elementów
   `html` i `body` przechodzi na okno, więc `overflow: hidden` na nich blokuje
@@ -78,7 +84,9 @@ się razem z oknem. Silnik stron:
   a `sticky` działa jak `relative`. `z-index` z kontekstami stosu ustala
   kolejność rysowania (element `relative` albo `absolute` z `z-index: auto`
   nie tworzy własnego kontekstu, więc okno dialogowe w nim staje nad
-  przyciemnieniem w `body`) i to, w który element trafia kliknięcie. Element
+  przyciemnieniem w `body`) i to, w który element trafia kliknięcie; wartości
+  sięgają 2147483647 (okna zgody na cookies stoją dzięki temu nad nagłówkami
+  z `z-index: 1000001`). Element
   `absolute`, którego blok odniesienia leży poza przycinanym albo przewijanym
   przodkiem, nie jest przez niego przycinany. CSS `all` (`initial`, `unset`,
   `revert`) przywraca wszystkie właściwości naraz.
@@ -123,8 +131,13 @@ się razem z oknem. Silnik stron:
   z formami polskimi i angielskimi, wyniki jak w Chrome dla `pl-PL` i `en-US`.
   Jest w `/GUI/Web/INTL.JS` i wczytuje się dopiero, gdy skrypt sięgnie po
   `Intl`, więc strony bez niego nie płacą pamięcią. Ramka bez adresu
-  (`about:blank`) ma od razu `contentWindow` i `contentDocument` tego samego
-  pochodzenia, z własnym dokumentem.
+  (`about:blank`, pusty `src`, `srcdoc`) ma od razu `contentWindow` i
+  `contentDocument` tego samego pochodzenia, z własnym dokumentem, także w
+  korzeniu cienia (`attachShadow`) i w dokumencie innej takiej ramki; dostaje
+  zdarzenie `load` zaraz po wstawieniu. `write` po `open` w jej dokumencie
+  buduje drzewo tego dokumentu (bez uruchamiania skryptów), a `close` kończy je
+  zdarzeniem `load` ramki. `isConnected` jest prawdą dla węzłów każdego
+  dokumentu, także przez gospodarzy korzeni cienia.
 - Szybkość. Arkusze CSS strony są parsowane raz i zostają w pamięci, dopóki
   strona nie zmieni listy arkuszy ani rozmiaru okna; nowy układ tylko ponownie
   przypisuje style. Reguły CSS są indeksowane po najrzadszym identyfikatorze,
@@ -191,7 +204,9 @@ Gecko/20100101 Firefox/128.0 SYtemBrowser/0.7`: znacznik Firefoksa jest
 potrzebny, bo bez niego Google podaje starą, uproszczoną stronę.
 W miejscu obrazków zbyt dużych i tych, które się nie wczytały, stoi ramka
 z tekstem `alt`. Z obrazków tła wczytuje pierwszy adres elementu (do 256
-różnych na stronę). Pomija ikony robione maską (`mask-image`).
+różnych na stronę) i pierwszy obrazek maski (`mask-image`). Zmienna CSS,
+która odwołuje się do siebie (cykl), jest nieważna i `var()` bierze wtedy
+wartość zapasową, jak w innych przeglądarkach.
 
 Fonty stron (`@font-face`) są wczytywane, gdy tekst strony ich potrzebuje:
 pliki WOFF i TrueType (WOFF2 i obrysy CFF nie, więc reguła bierze inny plik
@@ -261,7 +276,10 @@ taktach okna. Po przerwanym zadaniu przeglądarka wznawia timery i kolejki stron
 `finally` przerwanego zadania się nie wykonują). Wiadomości z ramek
 (`postMessage`) przeglądarka obsługuje porcjami najwyżej po 50 ms, a pętla
 okien w bibliotece GUI przerywa serię zdarzeń po 100 ms, żeby okno zdążyło
-się odrysować i przyjąć klawisze. Kolejka pobierania przeplata skrypty z
+się odrysować i przyjąć klawisze. Zdarzenia, które pętla okna wysyła stronie
+sama (`load`/`error` zdjęć i arkuszy, zdarzenia animacji), idą porcjami najwyżej
+po 50 ms na takt, a reszta czeka do następnego. Wywołania funkcji z kodu
+wbudowanego (`forEach`, `map`, `sort`, `call`) też liczą się do limitu czasu. Kolejka pobierania przeplata skrypty z
 obrazkami (po dwóch skryptach obrazek), więc strony, które ciągle dociągają
 skrypty, też pokazują zdjęcia.
 Workery nie mają limitu czasu, tak jak w innych przeglądarkach: nic nie
@@ -271,7 +289,11 @@ działania skryptu czekają na jego koniec, tak jak w innych przeglądarkach.
 Głęboka rekurencja kończy się `RangeError`, nie awarią. Gdy w systemie kończy
 się pamięć, przeglądarka (jak każdy program z `apps/lib/heap.c`) zostawia
 4 MiB wolnego RAM-u i zgłasza skryptowi brak pamięci, zamiast zostać
-zatrzymana. Skrypty wykonują się w kolejności dokumentu po arkuszach CSS:
+zatrzymana. Przy przejściu na inną stronę pamięć starej wraca do systemu
+(`heap_give_back`: wolny koniec sterty przez `brk`, strony dużych wolnych bloków
+w środku przez wywołanie `discard`), więc po onet.pl przeglądarka zajmuje
+ok. 24 MB zamiast ponad 300 MB (`tools/test_heap.c` w `make check`). Skrypty
+wykonują się w kolejności dokumentu po arkuszach CSS:
 wewnętrzne od razu, zewnętrzne (`<script src>`) po pobraniu, pasek stanu je
 liczy; skrypty z `async` i `defer` też idą w tej kolejności. Skrypty
 `type="module"` działają po klasycznych, w kolejności dokumentu i przed
@@ -281,7 +303,9 @@ liczy; skrypty z `async` i `defer` też idą w tej kolejności. Skrypty
 `await` na najwyższym poziomie, `import()` (również ze zwykłych skryptów) i
 moduły JSON (`with { type: "json" }`). Przeglądarka pobiera je przez `fetch` w
 trybie CORS, każdy adres raz na stronę, a `<script type="importmap">` mapuje
-nazwy pakietów (`imports` i `scopes`). Gdy pobranie się nie uda, element
+nazwy pakietów (`imports` i `scopes`). Adresy mogą mieć do 8000 bajtów (reddit
+pobiera paczki skryptów adresami dłuższymi niż 2000); dłuższe niż jeden komunikat
+idą do procesu pobierającego w pamięci współdzielonej. Gdy pobranie się nie uda, element
 dostaje zdarzenie `error`; błędy składni, linkowania i wykonania trafiają do
 `window.onerror` i do konsoli.
 
@@ -297,8 +321,10 @@ bezczynnego dokumentu), `getBoundingClientRect` i rozmiarami z układu
 strony, `DOMParser`, `MutationObserver`, `ShadowRoot`, `location` i
 `history` (`pushState`), `navigator`, `screen`, `performance`, timery
 (`setTimeout`, `setInterval`, `requestAnimationFrame`, `queueMicrotask`),
-zdarzenia (`addEventListener`, atrybuty `on*`, bąbelkowanie i
-`preventDefault`) myszy, klawiatury, fokusu, formularzy, przewijania i
+zdarzenia (`addEventListener` z indeksem słuchaczy, więc tysiące słuchaczy
+jednego elementu nie spowalniają dodawania, atrybuty `on*`, bąbelkowanie i
+`preventDefault`; tak jak w DOM okno nie leży na drodze zdarzeń `load`, więc
+`load` zdjęć nie trafia do słuchaczy `load` okna z fazą przechwytywania) myszy, klawiatury, fokusu, formularzy, przewijania i
 zmiany rozmiaru, `DOMContentLoaded` i `load`, a także `URL`,
 `URLSearchParams`, `TextEncoder`/`TextDecoder`, `atob`/`btoa`, `Blob` i
 `FileReader`. Zmiany DOM przerysowują stronę zbiorczo, najwyżej co 100 ms.
@@ -315,6 +341,28 @@ Skrypty ze wstawianego `innerHTML` się nie wykonują (jak w standardzie), a z
 `document.write` tak. Adresy `javascript:` w odnośnikach działają, a wpisane
 w pasek adresu wykonują się na bieżącej stronie. Wywołanie metody, której nie
 ma, kończy się błędem `TypeError: nazwa is not a function (it is undefined)`.
+
+Shadow DOM jest pełny: korzeń cienia (`attachShadow` w trybie `open` i
+`closed`, z `delegatesFocus`, `clonable`, `serializable` i
+`slotAssignment: "manual"`) pokazuje się zamiast dzieci gospodarza, a sloty
+pokazują przypisane do nich dzieci (po atrybucie `slot`, albo ręcznie przez
+`slot.assign()`), a gdy nie ma żadnego, własną zawartość. Rysowanie, układ,
+dziedziczenie stylów, `:hover` i `:focus-within` idą po drzewie spłaszczonym.
+Arkusze drzewa cienia (`<style>`, `<link rel=stylesheet>` i
+`adoptedStyleSheets`) działają tylko w nim, a arkusze dokumentu nie wchodzą do
+środka; są `:host`, `:host()`, `:host-context()`, `::slotted()`, `::part()`
+z `exportparts` i `:defined`, a kolejność kaskady między drzewami jest jak w
+standardzie (zwykłe deklaracje drzewa zewnętrznego wygrywają, `!important`
+wewnętrznego). Korzenie o tym samym zestawie arkuszy (np. setki elementów lit
+jednego rodzaju) dzielą jeden zestaw reguł, parsowany raz. Parser zamienia
+`<template shadowrootmode>` w korzeń cienia (deklaratywny Shadow DOM), tak
+samo `setHTMLUnsafe`; `getHTML()` zapisuje korzenie jako takie szablony.
+Zdarzenia idą przez sloty i gospodarzy: słuchacz poza drzewem cienia widzi
+gospodarza jako `target` (także `relatedTarget`), zdarzenia bez `composed`
+kończą się na korzeniu, a `composedPath()` ukrywa zamknięte drzewa. Są
+`assignedNodes`/`assignedElements` (z `flatten`), `assignedSlot`,
+zdarzenie `slotchange`, `getRootNode({composed})`, `activeElement` i
+`elementFromPoint` widziane z dokumentu i z korzenia.
 
 Hosty `m.*` (np. `m.youtube.com`) dostają identyfikator przeglądarki
 z Androida, więc serwują wersję mobilną. Mobilny YouTube działa: strona

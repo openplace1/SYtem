@@ -550,6 +550,14 @@ static void defaults(void)
                                     .battery_icon = true,
                                     .double_click_ms = 450,
                                     .icon_set = GUI_DEFAULT_ICONS};
+    /* the look the welcome offers first: the Light theme with its blue accent, on Silk */
+    for (unsigned i = 0; i < gui_theme_count; ++i)
+        if (text_same_nocase(gui_themes[i].name, GUI_DEFAULT_THEME))
+            gui_settings.theme = (uint8_t)i;
+    gui_settings.own_accent = true;
+    gui_settings.wallpaper = WALLPAPER_IMAGE;
+    gui_settings.fit = FIT_FILL;
+    text_copy(gui_settings.image, GUI_DEFAULT_WALLPAPER, sizeof(gui_settings.image));
 }
 
 static int find(const char *value, const char *const *keys, unsigned count)

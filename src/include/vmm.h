@@ -19,6 +19,11 @@
 #define DEVICE_BASE 0xF8000000u
 #define DEVICE_SIZE (64u * 1024u * 1024u)
 #define DEVICE_FRAMEBUFFER_SIZE (48u * 1024u * 1024u)
+/* The GPU's ring, status page, scratch squares and 3D state (igd.c, gpu_ring.h) in their own
+   window at the end of the framebuffer's: the display's mappings (the firmware's framebuffer,
+   the flipping buffers, the extended desktop's buffer) change size below it, the ring stays */
+#define DEVICE_GPU_AREA_SIZE (4u * 1024u * 1024u)
+#define DEVICE_GPU_AREA (DEVICE_FRAMEBUFFER_SIZE - DEVICE_GPU_AREA_SIZE)
 #define DEVICE_REGISTERS DEVICE_FRAMEBUFFER_SIZE /* e1000 here, AHCI +256 KiB, NVMe +512 KiB (64 KiB each),
                                                     xHCI +1 MiB (128 KiB each) */
 /* Two 4 MiB places at the end for registers above 4 GiB (vmm_map_device_high) */

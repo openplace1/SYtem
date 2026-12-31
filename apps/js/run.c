@@ -974,6 +974,10 @@ value_t js_call(js_t *js, value_t f, value_t self, int argc, value_t *argv)
             return js_throw_error(js, ERR_TYPE,
                                   "Class constructor %v cannot be invoked without 'new'",
                                   ((function_t *)o)->code->name);
+        /* A call from native code counts as a step too: forEach, map, sort and replace calling
+           a function without loops or calls of its own would never meet the time limit */
+        if (!--js->steps && js_check_time(js) < 0)
+            return V_EXCEPTION;
         return run_code(js, (function_t *)o, self, argc, argv, V_UNDEFINED);
     case CLASS_NATIVE:
         return call_native(js, (native_function_t *)o, self, argc, argv, V_UNDEFINED);

@@ -68,6 +68,133 @@ const box = document.createElement("div");
 box.classList.add("made");
 check("classList", box.outerHTML, '<div class="made"></div>');
 const loaded = new Promise(resolve => document.addEventListener("DOMContentLoaded", resolve));
+// Load events do not reach the window's capturing listeners; other events do
+let seenLoad = 0, seenPing = 0;
+const onLoad = () => ++seenLoad, onPing = () => ++seenPing;
+addEventListener("load", onLoad, true);
+addEventListener("smoke-ping", onPing, true);
+document.dispatchEvent(new Event("load"));
+document.dispatchEvent(new Event("smoke-ping"));
+removeEventListener("load", onLoad, true);
+removeEventListener("smoke-ping", onPing, true);
+check("load path", seenLoad + "," + seenPing, "0,1");
+// Many listeners on one target: added once for each phase, removed one by one
+const hub = new EventTarget();
+let calls = 0;
+const handlers = Array.from({ length: 3000 }, () => () => ++calls);
+for (const f of handlers) { hub.addEventListener("x", f); hub.addEventListener("x", f); hub.addEventListener("x", f, true); }
+hub.removeEventListener("x", handlers[0], true);
+hub.removeEventListener("x", handlers[1]);
+hub.dispatchEvent(new Event("x"));
+check("listeners", calls, 5998);
+// Frames without an address: an empty src, one in a shadow root and one in another frame's
+// document have windows; write goes to the frame's own document; load comes after insertion
+const emptyFrame = document.createElement("iframe");
+emptyFrame.src = "";
+emptyFrame.style.display = "none";
+document.body.appendChild(emptyFrame);
+const frameDoc = emptyFrame.contentDocument;
+frameDoc.open(); frameDoc.write("<p id=written>w</p>"); frameDoc.close();
+const shadowHost = document.createElement("div");
+shadowHost.style.display = "none";
+document.body.appendChild(shadowHost);
+const shadowFrame = shadowHost.attachShadow({ mode: "closed" }).appendChild(document.createElement("iframe"));
+const innerFrame = frameDoc.body.appendChild(frameDoc.createElement("iframe"));
+check("frames", [!!frameDoc, !!frameDoc.getElementById("written"), !!document.getElementById("written"),
+                 shadowFrame.isConnected, !!shadowFrame.contentWindow, !!innerFrame.contentDocument].join(),
+      "true,true,false,true,true,true");
+// z-index up to 2147483647, as consent overlays use it
+const raised = document.createElement("div");
+raised.style.cssText = "position: relative; z-index: 2147483645";
+document.body.appendChild(raised);
+check("z-index", getComputedStyle(raised).zIndex, "2147483645");
+// An empty :is() matches nothing
+const emptyIs = document.createElement("style");
+emptyIs.textContent = ":is(){position:relative;z-index:7}";
+document.head.appendChild(emptyIs);
+check("empty is", getComputedStyle(raised).zIndex + getComputedStyle(document.body).zIndex, "2147483645auto");
+emptyIs.remove();
+// Tailwind's escaped classes; SVG attributes keep their case from the page and from scripts
+const tw = document.createElement("style");
+tw.textContent = ".h-\\[22px\\]{height:22px}.s\\:flex{display:flex}";
+document.head.appendChild(tw);
+const twBox = document.createElement("div");
+twBox.className = "h-[22px] s:flex";
+document.body.appendChild(twBox);
+check("escaped classes", getComputedStyle(twBox).height + getComputedStyle(twBox).display, "22pxflex");
+twBox.innerHTML = "<svg viewBox='0 0 40 10' style='height:10px'></svg>";
+const made = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+made.setAttribute("viewBox", "0 0 30 10");
+made.style.height = "10px";
+twBox.appendChild(made);
+check("svg case", twBox.firstChild.getAttribute("viewBox") + "/" + Math.round(twBox.firstChild.getBoundingClientRect().width) + "/" + Math.round(made.getBoundingClientRect().width), "0 0 40 10/40/30");
+twBox.remove();
+tw.remove();
+raised.remove();
+// Shadow DOM: the shadow tree shows instead of the children, slots show them, the sheets of a
+// tree are its own, with :host, ::slotted, ::part and adopted sheets; events seen from outside
+// come from the host
+const sh = document.createElement("div");
+sh.innerHTML = "<span slot=a>A</span><b>B</b><i slot=none>I</i>";
+document.body.appendChild(sh);
+const sr = sh.attachShadow({ mode: "open" });
+sr.innerHTML = "<style>:host{display:block;width:150px} p{margin:0;height:7px} ::slotted(span){font-size:21px} .in{width:33px}</style><p part=label class=in>x</p><slot name=a></slot><slot></slot>";
+const outside = document.createElement("style");
+outside.textContent = "p.in{height:99px} div::part(label){width:44px} x-y:not(:defined){color:rgb(9,9,9)}";
+document.head.appendChild(outside);
+const shP = sr.querySelector("p"), shA = sh.querySelector("span"), shI = sh.querySelector("i");
+const adopted = new CSSStyleSheet();
+adopted.replaceSync("p{color:rgb(1,2,3)}");
+sr.adoptedStyleSheets = [adopted];
+check("shadow style", [getComputedStyle(sh).width, getComputedStyle(shP).height, getComputedStyle(shP).width,
+  getComputedStyle(shA).fontSize, getComputedStyle(shP).color, sr.querySelector("slot[name=a]").assignedNodes().length,
+  shA.assignedSlot === sr.querySelector("slot[name=a]"), Math.round(shP.getBoundingClientRect().height),
+  shI.getClientRects().length, sh.shadowRoot === sr].join(),
+  "150px,7px,44px,21px,rgb(1, 2, 3),1,true,7,0,true");
+let shSeen = "";
+sh.addEventListener("click", e => { shSeen += (e.target === sh ? "host" : "inner") + (e.composedPath()[0] === shP ? "+path " : " "); });
+sh.addEventListener("quiet", () => { shSeen += "quiet "; });
+shP.click();
+shP.dispatchEvent(new Event("quiet", { bubbles: true }));
+check("shadow events", shSeen, "host+path ");
+const dsd = document.createElement("div");
+dsd.setHTMLUnsafe("<x-y><template shadowrootmode=open><em>shadow</em><slot></slot></template>light</x-y>");
+document.body.appendChild(dsd);
+const xy = dsd.firstChild, xyColor = getComputedStyle(xy).color;
+customElements.define("x-y", class extends HTMLElement { });
+check("declarative shadow", [xy.shadowRoot && xy.shadowRoot.firstChild.tagName, xy.childNodes.length, xyColor,
+  getComputedStyle(xy).color !== xyColor, xy.getHTML({ serializableShadowRoots: false }), sr.getHTML().slice(0, 7)].join(),
+  "EM,1,rgb(9, 9, 9),true,light,<style>");
+dsd.remove();
+// A variable that uses itself is invalid: var() takes its fallback (Wikipedia's icons)
+const cyclic = document.createElement("div");
+cyclic.style.cssText = "--q: var(--q, 3px); width: calc(var(--q, 7px) + 1px); height: 2px";
+document.body.appendChild(cyclic);
+check("var cycle", getComputedStyle(cyclic).width, "8px");
+cyclic.remove();
+const bogus = document.createElement("template");
+bogus.innerHTML = "<p><?lit$1$>a<!x>b</ c>d</p>";
+check("bogus comments", [].map.call(bogus.content.firstChild.childNodes, n => n.nodeType + (n.data || "")).join(),
+  "8?lit$1$,3a,8x,3b,8 c,3d");
+const shadowChange = new Promise(resolve => {
+  sr.querySelector("slot[name=a]").addEventListener("slotchange", () => resolve("changed"));
+  const more = document.createElement("span");
+  more.slot = "a";
+  sh.append(more);
+  setTimeout(() => resolve("none"), 1000);
+});
+// One animation frame asks for the next one once, not twice (the frames doubled each time)
+const animationFrames = new Promise(resolve => {
+  const own = requestAnimationFrame;
+  let asked = 0, most = 0, frames = 0;
+  window.requestAnimationFrame = f => { if (f && f.name === "animationTick") ++asked; return own(f); };
+  const box = document.createElement("div");
+  document.body.appendChild(box);
+  box.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 2000 });
+  const frame = () => { if (frames > 2) most = Math.max(most, asked); asked = 0; if (++frames < 12) own(frame); else { window.requestAnimationFrame = own; box.remove(); resolve(most); } };
+  own(frame);
+});
+const frameLoaded = new Promise(resolve => { const f = document.createElement("iframe"); f.style.display = "none"; f.onload = () => resolve("load"); document.body.appendChild(f); setTimeout(() => resolve("none"), 3000); });
 // The network: XMLHttpRequest with the cookie its answer sets, fetch of the same origin and of
 // another one (another port) with CORS, and storage
 function xhr(url) {
@@ -99,6 +226,11 @@ async function network() {
   check("async", values.join(), "1,2");
   check("generator", [...(function* () { yield* [3, 4]; })()].join(), "3,4");
   try { await network(); } catch (e) { failures.push("network: " + e); }
+  check("frame load", await frameLoaded, "load");
+  check("slotchange", await shadowChange, "changed");
+  check("animation frames", await animationFrames, 1);
+  sh.remove();
+  outside.remove();
   if (failures.length) console.error("JS checks failed: " + failures.join("; "));
   else console.warn("JS checks passed");
   await loaded;
@@ -221,8 +353,8 @@ TEST_PAGES = {
                    "postMessage('port', [c.port2]);"),
     "/wlib.js": ("text/javascript", "function times7(x) { return x * 7; }"),
     # Module scripts: an import map, a JSON module, a module of another origin with CORS, live
-    # bindings, top-level await, import(), a module Worker and a Worker of a blob: address;
-    # the classic script with nomodule does not run
+    # bindings, top-level await, import() (also of an address of 2400 bytes), a module Worker
+    # and a Worker of a blob: address; the classic script with nomodule does not run
     "/anim.htm": ("text/html",
                   "<!DOCTYPE html><body style='margin: 0'><style>"
                   "@keyframes grow { from { opacity: 0; transform: translateX(-50%) scale(0.2) }"
@@ -353,7 +485,9 @@ TEST_PAGES = {
                   "if (n === 2 && data.n === 42 && c === 'cross' && document.title !== 'nomodule') pass('graph');"
                   "await null;"
                   "const d = await import('./dyn.mjs');"
-                  "if (d.default === 'dyn' && import.meta.url.endsWith('/main.mjs')) pass('import');"
+                  # an address of over 2000 bytes, as reddit's script bundles have
+                  "const l = await import('./long.mjs?' + 'chunk,'.repeat(400));"
+                  "if (d.default === 'dyn' && l.default === 2400 && import.meta.url.endsWith('/main.mjs')) pass('import');"
                   "const w = new Worker('/mworker.mjs', { type: 'module' });"
                   "w.onmessage = e => { if (e.data === 'lib 2') pass('worker'); };"
                   "w.postMessage(1);"
@@ -460,6 +594,9 @@ class TestWebHandler(http.server.BaseHTTPRequestHandler):
             self.answer(200, data, content_type, keep=True)
             if self.path == "/pic.gif":
                 self.close_connection = True
+        elif self.path.startswith("/long.mjs?"):
+            self.answer(200, f"export default {len(self.path) - len('/long.mjs?')};".encode(),
+                        "text/javascript")
         elif self.path.startswith("/find?"):
             self.answer(200, f"<body style='background: #{FOUND_COLOR:06X}'>Found</body>".encode(),
                         "text/html")

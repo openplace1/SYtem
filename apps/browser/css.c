@@ -100,6 +100,9 @@ enum
     P_BACKDROP_FILTER,
     P_Z_INDEX,
     P_MASK_IMAGE,
+    P_MASK_SIZE,
+    P_MASK_POSITION,
+    P_MASK_REPEAT,
     P_BACKGROUND_SIZE,
     P_BACKGROUND_POSITION_X,
     P_BACKGROUND_POSITION_Y,
@@ -173,6 +176,7 @@ enum
     P_INSET_INLINE,
     P_INSET_BLOCK,
     P_BACKGROUND,
+    P_MASK,
     P_FONT,
     P_LIST_STYLE,
     P_FLEX,
@@ -375,10 +379,16 @@ static property_name_t property_names[] = {
     {"stroke-linejoin", P_STROKE_LINEJOIN},
     {"stroke-opacity", P_STROKE_OPACITY},
     {"stroke-width", P_STROKE_WIDTH},
-    {"mask", P_MASK_IMAGE},
+    {"mask", P_MASK},
     {"mask-image", P_MASK_IMAGE},
-    {"-webkit-mask", P_MASK_IMAGE},
+    {"mask-size", P_MASK_SIZE},
+    {"mask-position", P_MASK_POSITION},
+    {"mask-repeat", P_MASK_REPEAT},
+    {"-webkit-mask", P_MASK},
     {"-webkit-mask-image", P_MASK_IMAGE},
+    {"-webkit-mask-size", P_MASK_SIZE},
+    {"-webkit-mask-position", P_MASK_POSITION},
+    {"-webkit-mask-repeat", P_MASK_REPEAT},
     {"order", P_ORDER},
     {"overflow", P_OVERFLOW},
     {"overflow-wrap", P_OVERFLOW_WRAP},
@@ -493,6 +503,7 @@ static const uint8_t shorthands[][LONGHAND_LIMIT + 1] = {
     [P_BACKGROUND - P_LONGHANDS] = {6, P_BACKGROUND_COLOR, P_BACKGROUND_IMAGE, P_BACKGROUND_SIZE,
                                     P_BACKGROUND_POSITION_X, P_BACKGROUND_POSITION_Y,
                                     P_BACKGROUND_REPEAT},
+    [P_MASK - P_LONGHANDS] = {4, P_MASK_IMAGE, P_MASK_SIZE, P_MASK_POSITION, P_MASK_REPEAT},
     [P_BACKGROUND_POSITION - P_LONGHANDS] = {2, P_BACKGROUND_POSITION_X, P_BACKGROUND_POSITION_Y},
     [P_BORDER_RADIUS - P_LONGHANDS] = {4, P_BORDER_TOP_LEFT_RADIUS, P_BORDER_TOP_RIGHT_RADIUS,
                                        P_BORDER_BOTTOM_RIGHT_RADIUS, P_BORDER_BOTTOM_LEFT_RADIUS},
@@ -630,6 +641,10 @@ enum
     S_OPEN,
     S_POPOVER_OPEN, /* a popover shown by showPopover (DOM.JS marks it data-popover-open) */
     S_FORM_CONTROL, /* :valid and :in-range: true of every form control */
+    S_DEFINED,
+    S_HOST,         /* :host, matching the host of the shadow tree whose rules are matched */
+    S_HOST_FN,      /* :host(list) */
+    S_HOST_CONTEXT, /* :host-context(list) */
     S_NEVER
 };
 
@@ -690,6 +705,11 @@ struct complex
     uint8_t pseudo;
     complex_t *next;
     uint16_t ancestors[4]; /* places in the filter of ancestors that must match, plus 1; 0 ends */
+    /* slot::slotted(list): right matches the slot, slotted the elements it shows */
+    complex_t *slotted;
+    /* host::part(name):state: right matches the host, part_state the part */
+    const char *part;
+    compound_t *part_state;
 };
 
 typedef struct rule
@@ -697,6 +717,7 @@ typedef struct rule
     complex_t *selector;
     block_t *block;
     uint32_t order;
+    uint16_t scope; /* SCOPE_DOCUMENT, or the sheets of shadow trees it came with */
     struct rule *next;
 } rule_t;
 
@@ -743,6 +764,10 @@ static bucket_t *index_ids;
 static bucket_t *index_classes;
 static bucket_t *index_tags;
 static rule_t *universal;
+/* Rules for the hosts of shadow trees (:host), for what slots show (::slotted) and for the
+   parts of shadow trees (::part) */
+static rule_t *host_rules, *slotted_rules, *part_rules;
+static uint16_t sheet_scope; /* of the sheet being read */
 static uint32_t rule_order;
 static const char *imports[16];
 static const char *sheet_base; /* of the sheet being read */
@@ -752,7 +777,10 @@ static int32_t root_font;
 
 /* Atoms the matching uses */
 static const char *a_href, *a_type, *a_lang, *a_style, *a_placeholder, *a_value, *a_disabled,
-    *a_class, *a_id;
+    *a_class, *a_id, *a_part, *a_exportparts;
+
+/* While rules of a shadow tree are matched: its host, which only :host matches there */
+static const node_t *match_host;
 
 /* Text helpers */
 
@@ -969,6 +997,7 @@ typedef struct
     uint8_t type;
     char delim;
     int32_t number; /* thousandths */
+    const char *raw; /* numbers: where they start in the sheet, for integers beyond thousandths */
     const char *text;
     uint32_t length;
     const char *args;
@@ -1099,6 +1128,7 @@ static unsigned tokenize(const char *p, const char *end, token_t *tokens, unsign
                   ((p[1] >= '0' && p[1] <= '9') ||
                    (p[1] == '.' && p + 2 < end && p[2] >= '0' && p[2] <= '9'))))
         {
+            t->raw = p;
             if (!parse_thousandths(&p, end, &t->number))
             {
                 t->type = TK_DELIM;
@@ -2505,6 +2535,40 @@ static bool background_value(context_t *c, const token_t *t, unsigned n, bool sh
     return true;
 }
 
+/* mask and mask-image: layers as for backgrounds (the shorthand with their size, position
+   and repeat), kept apart from the background; gradients and the first picture shape the box.
+   A value that cannot be read hides the background, as most masks hide most of it. */
+static bool mask_value(context_t *c, const token_t *t, unsigned n, bool shorthand)
+{
+    if (c->validate)
+        return true;
+    style_t *s = c->style;
+    style_t keep = *s;
+    s->background_size_kind = BACKGROUND_SIZE_AUTO;
+    s->background_size[0] = s->background_size[1] = (length_t){0};
+    s->background_position[0] = s->background_position[1] = (length_t){0};
+    s->background_repeat = REPEAT_X | REPEAT_Y;
+    bool parsed = background_value(c, t, n, shorthand);
+    style_t got = *s;
+    *s = keep;
+    bool none = n == 1 && is_word(&t[0], "none");
+    c->masked = !parsed && !none;
+    s->masks = parsed && !none ? got.layers : 0;
+    s->mask_count = parsed && !none ? got.layer_count : 0;
+    s->mask_image = parsed && !none ? got.background_image : 0;
+    s->mask_base = got.background_base;
+    if (shorthand && parsed)
+    {
+        s->mask_size_kind = got.background_size_kind;
+        s->mask_size[0] = got.background_size[0];
+        s->mask_size[1] = got.background_size[1];
+        s->mask_position[0] = got.background_position[0];
+        s->mask_position[1] = got.background_position[1];
+        s->mask_repeat = got.background_repeat;
+    }
+    return true;
+}
+
 /* box-shadow and text-shadow: offsets, blur and spread in any order with a color and inset. */
 static bool shadow_value(context_t *c, const token_t *t, unsigned n, bool text, shadow_t *out,
                          unsigned *count)
@@ -3792,7 +3856,8 @@ static bool apply_longhand(context_t *c, unsigned id, const token_t *t, unsigned
         return false;
     if (n > 1 && id != P_FONT_FAMILY && id != P_CONTENT && id != P_BORDER_SPACING &&
         id != P_DISPLAY && id != P_TEXT_DECORATION_LINE && id != P_BACKGROUND_IMAGE &&
-        id != P_FONT_VARIANT && id != P_MASK_IMAGE && id != P_BACKDROP_FILTER && id != P_BACKGROUND_SIZE &&
+        id != P_FONT_VARIANT && id != P_MASK_IMAGE && id != P_MASK_SIZE && id != P_MASK_POSITION &&
+        id != P_MASK_REPEAT && id != P_BACKDROP_FILTER && id != P_BACKGROUND_SIZE &&
         id != P_BACKGROUND_POSITION_X && id != P_BACKGROUND_POSITION_Y &&
         id != P_BACKGROUND_REPEAT && id != P_BOX_SHADOW && id != P_TEXT_SHADOW &&
         id != P_TEXT_OVERFLOW && id != P_FILL && id != P_STROKE &&
@@ -4250,22 +4315,33 @@ static bool apply_longhand(context_t *c, unsigned id, const token_t *t, unsigned
         return true;
     }
     case P_MASK_IMAGE:
+        /* The images as for backgrounds, kept apart: gradients and the first picture */
+        return mask_value(c, t, n, false);
+    case P_MASK_SIZE:
+    case P_MASK_POSITION:
+    case P_MASK_REPEAT:
     {
-        /* The images as for backgrounds, kept apart. Gradients are drawn; a picture as a mask
-           is not, and neither is the background it shapes. */
-        if (c->validate)
-            return true;
-        style_t keep = *s;
-        bool parsed = background_value(c, t, n, true);
-        bool picture = !parsed;
-        for (unsigned i = 0; parsed && i < s->layer_count; ++i)
-            picture = picture || s->layers[i].kind == LAYER_URL;
-        const layer_t *masks = s->layers;
-        uint8_t count = s->layer_count;
-        *s = keep;
-        s->masks = picture ? 0 : masks;
-        s->mask_count = picture ? 0 : count;
-        c->masked = picture && !(n == 1 && is_word(&t[0], "none"));
+        /* As background-size, -position and -repeat, for the mask */
+        unsigned first = 0;
+        while (first < n && t[first].type != TK_COMMA)
+            ++first;
+        uint8_t kind = 0, repeat = 0;
+        length_t pair[2];
+        bool ok = id == P_MASK_SIZE       ? size_value(c, t, first, &kind, pair)
+                  : id == P_MASK_POSITION ? position_value(c, t, first, pair)
+                                          : repeat_value(t, first, &repeat);
+        if (!ok || c->validate)
+            return ok;
+        if (id == P_MASK_SIZE)
+        {
+            s->mask_size_kind = kind;
+            s->mask_size[0] = pair[0];
+            s->mask_size[1] = pair[1];
+        }
+        else if (id == P_MASK_POSITION)
+            s->mask_position[0] = pair[0], s->mask_position[1] = pair[1];
+        else
+            s->mask_repeat = repeat;
         return true;
     }
     case P_FONT_SIZE:
@@ -4657,8 +4733,26 @@ static bool apply_longhand(context_t *c, unsigned id, const token_t *t, unsigned
         int32_t number = 0;
         if (!is_word(&t[0], "auto") && (!get_number(c, &t[0], &number) || number % 1000))
             return false;
+        int32_t z = number / 1000;
+        /* Overlays use values up to 2147483647, beyond thousandths: read again whole */
+        if (t[0].type == TK_NUMBER && t[0].raw)
+        {
+            const char *p = t[0].raw;
+            bool negative = *p == '-';
+            if (*p == '-' || *p == '+')
+                ++p;
+            int64_t whole = 0;
+            while (*p >= '0' && *p <= '9')
+            {
+                whole = whole < 10000000000ll ? whole * 10 + (*p - '0') : whole;
+                ++p;
+            }
+            if (*p != '.' && *p != 'e' && *p != 'E')
+                z = (int32_t)(negative ? (whole > 2147483648ll ? INT32_MIN : -whole)
+                                       : (whole > 2147483647ll ? INT32_MAX : whole));
+        }
         if (!c->validate)
-            s->z_index = number / 1000;
+            s->z_index = z;
         return true;
     }
     case P_FILL:
@@ -4796,6 +4890,8 @@ static bool apply_shorthand(context_t *c, unsigned id, const token_t *t, unsigne
     }
     case P_BACKGROUND:
         return background_value(c, t, n, true);
+    case P_MASK:
+        return mask_value(c, t, n, true);
     case P_BACKGROUND_POSITION:
     {
         unsigned first = 0;
@@ -5110,6 +5206,20 @@ static void copy_longhand(context_t *c, unsigned id, const style_t *from)
         c->masked = false;
         s->masks = from->masks;
         s->mask_count = from->mask_count;
+        s->mask_image = from->mask_image;
+        s->mask_base = from->mask_base;
+        break;
+    case P_MASK_SIZE:
+        s->mask_size_kind = from->mask_size_kind;
+        s->mask_size[0] = from->mask_size[0];
+        s->mask_size[1] = from->mask_size[1];
+        break;
+    case P_MASK_POSITION:
+        s->mask_position[0] = from->mask_position[0];
+        s->mask_position[1] = from->mask_position[1];
+        break;
+    case P_MASK_REPEAT:
+        s->mask_repeat = from->mask_repeat;
         break;
     case P_FONT_FAMILY:
         s->font_family = from == &initial ? media.family : from->font_family;
@@ -5300,7 +5410,12 @@ static void copy_longhand(context_t *c, unsigned id, const style_t *from)
     }
 }
 
-/* var(--name, fallback), recursively; false when a variable is missing without a fallback. */
+/* var(--name, fallback), recursively; false when a variable is missing without a fallback.
+   A variable whose value cannot be made (one it uses is missing, or it uses itself, a cycle)
+   is invalid, and var() takes its fallback, as in other browsers. */
+static const char *expanding[VAR_DEPTH + 1];
+static const char *cycle_key; /* the variable found to use itself, until its var() is reached */
+
 static bool substitute(const custom_t *custom, const char *p, const char *end, char *out,
                        uint32_t *length, int depth)
 {
@@ -5331,18 +5446,35 @@ static bool substitute(const custom_t *custom, const char *p, const char *end, c
             }
             if (depth >= VAR_DEPTH)
                 return false;
+            const char *key = value ? atom(name, (uint32_t)(name_end - name)) : 0;
+            for (int i = 0; key && i < depth; ++i)
+                if (expanding[i] == key)
+                {
+                    /* a cycle: the variable is invalid, up to the var() that first used it */
+                    cycle_key = key;
+                    return false;
+                }
+            uint32_t before = *length;
+            bool made = false;
             if (value)
             {
-                if (!substitute(custom, value, value + value_length, out, length, depth + 1))
+                expanding[depth] = key;
+                made = substitute(custom, value, value + value_length, out, length, depth + 1);
+                if (!made)
+                    *length = before;
+                if (!made && cycle_key && cycle_key != key)
                     return false;
+                if (cycle_key == key)
+                    cycle_key = 0;
             }
-            else if (rest < inner_end && *rest == ',')
+            if (!made)
             {
+                if (rest >= inner_end || *rest != ',')
+                    return false;
+                expanding[depth] = 0;
                 if (!substitute(custom, rest + 1, inner_end, out, length, depth + 1))
                     return false;
             }
-            else
-                return false;
             p = close;
             continue;
         }
@@ -5389,6 +5521,7 @@ static void apply_declaration(context_t *c, const declaration_t *d)
     if (d->uses_var)
     {
         uint32_t used = 0;
+        cycle_key = 0;
         if (!substitute(c->style->custom, value, value + length, buffer, &used, 0))
             return; /* invalid at computed-value time: the property keeps what it had */
         value = buffer;
@@ -5494,6 +5627,9 @@ static bool parse_nth(const char *p, const char *end, int32_t *a, int32_t *b)
 }
 
 /* One compound selector; returns 0 when invalid. */
+/* The selector parse_complex makes: ::slotted and ::part go into it */
+static complex_t *building;
+
 static compound_t *parse_compound(const char **cursor, const char *end, uint32_t *specificity,
                                   uint8_t *pseudo, bool *never)
 {
@@ -5635,6 +5771,35 @@ static compound_t *parse_compound(const char **cursor, const char *end, uint32_t
                 *specificity += 1;
                 continue;
             }
+            if (element && args && building && !building->slotted && !building->part &&
+                word_is(name, length, "slotted"))
+            {
+                bool valid = true;
+                building->slotted = parse_list(args, args_end, false, &valid);
+                for (complex_t *x = building->slotted; x && valid; x = x->next)
+                    valid = !x->right->left && !x->pseudo && !x->slotted && !x->part;
+                if (!valid || !building->slotted || building->slotted->next)
+                    return 0;
+                *specificity += 1 + building->slotted->specificity;
+                any = true;
+                continue;
+            }
+            if (element && args && building && !building->slotted && !building->part &&
+                word_is(name, length, "part"))
+            {
+                const char *q = skip_blank(args, args_end), *start = q;
+                q = read_ident(q, args_end);
+                if (q == start || skip_blank(q, args_end) != args_end)
+                    return 0; /* one name; parts with several are rare */
+                building->part = page_text(start, (uint32_t)(q - start));
+                building->part_state = page_alloc(sizeof(compound_t));
+                if (!building->part || !building->part_state)
+                    return 0;
+                last = &building->part_state->first;
+                *specificity += 1;
+                any = true;
+                continue;
+            }
             if (element || word_is(name, length, "first-line") ||
                 word_is(name, length, "first-letter"))
             {
@@ -5669,7 +5834,7 @@ static compound_t *parse_compound(const char **cursor, const char *end, uint32_t
                 S_FIRST_CHILD,  S_LAST_CHILD, S_ONLY_CHILD, S_FIRST_OF_TYPE, S_LAST_OF_TYPE,
                 S_ONLY_OF_TYPE, S_ROOT,       S_EMPTY,      S_LINK,          S_LINK,
                 S_LINK,         S_CHECKED,    S_DISABLED,   S_ENABLED,       S_PLACEHOLDER_SHOWN,
-                S_IS,           S_ROOT};
+                S_DEFINED,      S_ROOT};
             static const char *const dynamic[] = {
                 "hover",      "active",     "focus",         "focus-visible", "focus-within",
                 "visited",    "target",     "target-within", "required",      "optional",
@@ -5684,7 +5849,24 @@ static compound_t *parse_compound(const char **cursor, const char *end, uint32_t
                     if (word_is(name, length, plain[i]))
                         k = i;
             if (k >= 0)
-                s->kind = kinds[k]; /* :defined is S_IS with no list, which always matches */
+                s->kind = kinds[k];
+            else if (word_is(name, length, "host") || word_is(name, length, "host-context"))
+            {
+                bool context = length > 4;
+                if (context && !args)
+                    return 0;
+                s->kind = !args ? S_HOST : context ? S_HOST_CONTEXT : S_HOST_FN;
+                if (args)
+                {
+                    bool valid = true;
+                    s->list = parse_list(args, args_end, false, &valid);
+                    for (complex_t *x = s->list; x && valid; x = x->next)
+                        valid = !x->right->left && !x->pseudo && !x->slotted && !x->part;
+                    if (!valid || !s->list || s->list->next)
+                        return 0;
+                    *specificity += s->list->specificity;
+                }
+            }
             else if (args &&
                      (word_is(name, length, "not") || word_is(name, length, "is") ||
                       word_is(name, length, "where") || word_is(name, length, "matches") ||
@@ -5694,8 +5876,12 @@ static compound_t *parse_compound(const char **cursor, const char *end, uint32_t
                 bool is_not = word_is(name, length, "not");
                 s->kind = is_not ? S_NOT : S_IS;
                 s->list = parse_list(args, args_end, !is_not, &valid);
-                if (!valid && is_not)
+                if ((!valid || !s->list) && is_not)
                     return 0;
+                /* :is() and :where() with no selector they understand match nothing (github
+                   has :is(){position:absolute;...}); S_IS without a list is :defined */
+                if (!s->list)
+                    s->kind = S_NEVER;
                 *specificity -= 1u << 10;
                 uint32_t most = 0;
                 for (complex_t *x = s->list; x; x = x->next)
@@ -5769,11 +5955,22 @@ static compound_t *parse_compound(const char **cursor, const char *end, uint32_t
     return any || *pseudo || *never ? compound : 0;
 }
 
+static complex_t *parse_complex_into(complex_t *complex, const char *p, const char *end);
+
 static complex_t *parse_complex(const char *p, const char *end)
 {
     complex_t *complex = page_alloc(sizeof(complex_t));
     if (!complex)
         return 0;
+    complex_t *outer = building;
+    building = complex;
+    complex_t *made = parse_complex_into(complex, p, end);
+    building = outer;
+    return made;
+}
+
+static complex_t *parse_complex_into(complex_t *complex, const char *p, const char *end)
+{
     compound_t *right = 0;
     uint8_t combinator = COMBINE_NONE;
     bool never = false, expecting = true;
@@ -5803,7 +6000,7 @@ static complex_t *parse_complex(const char *p, const char *end)
             combinator = COMBINE_DESCENDANT;
         else
             return 0;
-        if (complex->pseudo)
+        if (complex->pseudo || complex->slotted || complex->part)
             return 0;
     }
     if (!right || expecting)
@@ -5830,7 +6027,9 @@ static complex_t *parse_list(const char *p, const char *end, bool forgiving, boo
         const char *stop = p;
         while (stop < end && *stop != ',')
         {
-            if (*stop == '(' || *stop == '[')
+            if (*stop == '\\') /* an escaped character, such as Tailwind's .h-\[22px\] */
+                stop += stop + 1 < end ? 2 : 1;
+            else if (*stop == '(' || *stop == '[')
                 stop = skip_nested(stop + 1, end, *stop, *stop == '(' ? ')' : ']');
             else if (*stop == '"' || *stop == '\'')
                 stop = skip_string(stop, end);
@@ -5854,11 +6053,20 @@ static complex_t *parse_list(const char *p, const char *end, bool forgiving, boo
 
 static node_t *parent_element(const node_t *e)
 {
-    return e->parent && e->parent->type == NODE_ELEMENT ? e->parent : 0;
+    if (e == match_host)
+        return 0;
+    if (e->parent && e->parent->type == NODE_ELEMENT)
+        return e->parent;
+    /* in a shadow tree whose rules are matched, the host is above its top elements */
+    if (match_host && node_is_shadow_root(e->parent) && e->parent->shadow == match_host)
+        return (node_t *)match_host;
+    return 0;
 }
 
 static node_t *previous_element(const node_t *e)
 {
+    if (e == match_host)
+        return 0;
     for (node_t *s = e->previous; s; s = s->previous)
         if (s->type == NODE_ELEMENT)
             return s;
@@ -5995,6 +6203,27 @@ static bool match_simple(const simple_t *s, const node_t *e)
         return !match_list(s->list, e);
     case S_IS:
         return !s->list || match_list(s->list, e);
+    case S_DEFINED:
+        return !(e->flags & NODE_UNDEFINED);
+    case S_HOST:
+        return e == match_host;
+    case S_HOST_FN:
+    case S_HOST_CONTEXT:
+    {
+        if (e != match_host)
+            return false;
+        const node_t *saved = match_host;
+        match_host = 0;
+        bool found = false;
+        for (const node_t *n = e; n && !found; n = node_host_parent(n))
+        {
+            found = n->type == NODE_ELEMENT && match_list(s->list, n);
+            if (s->kind == S_HOST_FN)
+                break;
+        }
+        match_host = saved;
+        return found;
+    }
     case S_ROOT:
         return e->tag == TAG_HTML && !parent_element(e);
     case S_EMPTY:
@@ -6031,9 +6260,17 @@ static bool match_simple(const simple_t *s, const node_t *e)
                               : which == 1 ? state_active
                               : which == 2 ? state_focus
                                            : state_target;
-        if (s->kind == S_FOCUS || s->kind == S_TARGET)
+        if (s->kind == S_TARGET)
             return state == e;
-        for (const node_t *n = state; n; n = n->parent)
+        /* a host has the focus of what its shadow tree focused */
+        if (s->kind == S_FOCUS)
+        {
+            for (const node_t *n = state; n; n = node_tree_host(n))
+                if (n == e)
+                    return true;
+            return false;
+        }
+        for (const node_t *n = state; n; n = node_flat_parent(n))
             if (n == e)
                 return true;
         return false;
@@ -6071,10 +6308,27 @@ static bool match_simple(const simple_t *s, const node_t *e)
     }
 }
 
+static bool host_kind(const simple_t *s)
+{
+    return s->kind == S_HOST || s->kind == S_HOST_FN || s->kind == S_HOST_CONTEXT;
+}
+
 static bool match_compound(const compound_t *c, const node_t *e)
 {
+    /* The host in the rules of its shadow tree has no features but :host */
+    if (e == match_host)
+    {
+        bool any = false;
+        for (const simple_t *s = c->first; s; s = s->next)
+        {
+            if (!host_kind(s) || !match_simple(s, e))
+                return false;
+            any = true;
+        }
+        return any;
+    }
     for (const simple_t *s = c->first; s; s = s->next)
-        if (!match_simple(s, e))
+        if (host_kind(s) || !match_simple(s, e))
             return false;
     return true;
 }
@@ -6205,7 +6459,18 @@ static void add_rule(complex_t *selector, block_t *block)
     rule->selector = selector;
     rule->block = block;
     rule->order = ++rule_order;
+    rule->scope = sheet_scope;
     note_ancestors(selector);
+    rule_t **special = selector->slotted ? &slotted_rules : selector->part ? &part_rules : 0;
+    for (const simple_t *s = selector->right->first; s && !special; s = s->next)
+        if (host_kind(s))
+            special = &host_rules;
+    if (special)
+    {
+        rule->next = *special;
+        *special = rule;
+        return;
+    }
     /* The rule goes with the id, or else with the class or tag that has the fewest rules so far:
        scoped sheets put one class on every selector of a component */
     bucket_t *bucket = 0;
@@ -6263,7 +6528,9 @@ static block_t *parse_declarations(const char *p, const char *end, uint8_t origi
         const char *value = ++p;
         while (p < end && *p != ';')
         {
-            if (*p == '(' || *p == '[' || *p == '{')
+            if (*p == '\\')
+                p += p + 1 < end ? 2 : 1;
+            else if (*p == '(' || *p == '[' || *p == '{')
                 p = skip_nested(p + 1, end, *p, *p == '(' ? ')' : *p == '[' ? ']' : '}');
             else if (*p == '"' || *p == '\'')
                 p = skip_string(p, end);
@@ -6392,8 +6659,9 @@ static bool media_feature(const char *p, const char *end)
         return n == 1 && is_word(&t[0], media.width >= media.height ? "landscape" : "portrait");
     if (word_is(name, length, "prefers-color-scheme"))
         return n == 1 && is_word(&t[0], "light");
-    if (word_is(name, length, "prefers-reduced-motion") ||
-        word_is(name, length, "prefers-contrast") ||
+    if (word_is(name, length, "prefers-reduced-motion"))
+        return n == 1 && is_word(&t[0], media.reduced_motion ? "reduce" : "no-preference");
+    if (word_is(name, length, "prefers-contrast") ||
         word_is(name, length, "prefers-reduced-transparency") ||
         word_is(name, length, "forced-colors") || word_is(name, length, "inverted-colors"))
         return n == 1 && (is_word(&t[0], "no-preference") || is_word(&t[0], "none"));
@@ -6911,7 +7179,9 @@ static void parse_rules(const char *p, const char *end, uint8_t origin, int dept
         const char *prelude = p;
         while (p < end && *p != '{' && *p != ';')
         {
-            if (*p == '"' || *p == '\'')
+            if (*p == '\\') /* an escaped character, such as Tailwind's .h-\[22px\] */
+                p += p + 1 < end ? 2 : 1;
+            else if (*p == '"' || *p == '\'')
                 p = skip_string(p, end);
             else if (*p == '(' || *p == '[')
                 p = skip_nested(p + 1, end, *p, *p == '(' ? ')' : ']');
@@ -6928,7 +7198,8 @@ static void parse_rules(const char *p, const char *end, uint8_t origin, int dept
             uint32_t length = (uint32_t)(name_end - name);
             if (p >= end || *p == ';')
             {
-                if (word_is(name, length, "import") && import_count < 16)
+                if (word_is(name, length, "import") && import_count < 16 &&
+                    sheet_scope == SCOPE_DOCUMENT)
                 {
                     token_t t[TOKEN_LIMIT];
                     unsigned n = tokenize(name_end, prelude_end, t, TOKEN_LIMIT);
@@ -7023,6 +7294,7 @@ void css_begin(const css_media_t *wanted)
     index_classes = page_alloc(INDEX_SLOTS * sizeof(bucket_t));
     index_tags = page_alloc(INDEX_SLOTS * sizeof(bucket_t));
     universal = 0;
+    host_rules = slotted_rules = part_rules = 0;
     rule_order = 0;
     import_count = 0;
     if (web_family_count || font_face_count)
@@ -7037,6 +7309,8 @@ void css_begin(const css_media_t *wanted)
     a_class = atom_lower("class", 5);
     a_id = atom_lower("id", 2);
     a_disabled = atom_lower("disabled", 8);
+    a_part = atom_lower("part", 4);
+    a_exportparts = atom_lower("exportparts", 11);
     initial = (style_t){0};
     initial.color = 0xFF000000u;
     initial.font_size = scale(16 * 64, media.zoom, 100);
@@ -7066,6 +7340,7 @@ void css_begin(const css_media_t *wanted)
     initial.gap[0].kind = initial.gap[1].kind = LENGTH_FIXED;
     initial.align_self = PLACE_AUTO;
     initial.background_repeat = REPEAT_X | REPEAT_Y;
+    initial.mask_repeat = REPEAT_X | REPEAT_Y;
     initial.object_position[0] = initial.object_position[1] = (length_t){0, 5000, LENGTH_FIXED};
     initial.auto_columns = initial.auto_rows =
         (track_t){.min_kind = TRACK_AUTO, .max_kind = TRACK_AUTO};
@@ -7086,13 +7361,21 @@ void css_again(void)
 
 void css_add_sheet(const char *text, uint32_t size, uint8_t origin, const char *base)
 {
+    css_add_scoped_sheet(text, size, origin, base, SCOPE_DOCUMENT);
+}
+
+void css_add_scoped_sheet(const char *text, uint32_t size, uint8_t origin, const char *base,
+                          uint16_t scope)
+{
     if (!index_ids || !index_classes || !index_tags)
         return;
     if (origin == ORIGIN_AUTHOR && !media.author_styles)
         return;
     sheet_base = base;
+    sheet_scope = scope;
     parse_rules(text, text + size, origin, 0);
     sheet_base = 0;
+    sheet_scope = SCOPE_DOCUMENT;
 }
 
 const char *css_import(unsigned index)
@@ -7109,27 +7392,180 @@ typedef struct
     uint32_t order;
     uint8_t level;
     uint8_t pseudo;
+    /* The shadow-tree context: 0 for the element's own tree, below 0 for rules of shadow trees
+       inside it (:host, ::slotted), above 0 for trees outside it (::part). Normal declarations
+       of outer trees win, important ones of inner trees. */
+    int8_t context;
 } hit_t;
 
 static hit_t hits[HIT_LIMIT];
 static unsigned hit_count;
 
 static bool alone; /* css_style_alone: the page's rules do not apply */
+static uint16_t element_scope; /* the sheets of the tree of the element styled */
+
+static void add_hit(const rule_t *rule, int context)
+{
+    if (hit_count < HIT_LIMIT)
+        hits[hit_count++] = (hit_t){rule->block,
+                                    rule->selector->specificity,
+                                    rule->order,
+                                    rule->block->origin == ORIGIN_UA ? LEVEL_UA : LEVEL_AUTHOR,
+                                    rule->selector->pseudo,
+                                    (int8_t)context};
+}
 
 static void add_hits(const rule_t *rule, const node_t *e)
 {
     for (; rule; rule = rule->next)
-        if (hit_count < HIT_LIMIT && (!alone || rule->block->origin == ORIGIN_UA) && (!filtering || ancestors_may_match(rule->selector)) &&
+        if (hit_count < HIT_LIMIT && (!alone || rule->block->origin == ORIGIN_UA) &&
+            (rule->scope == element_scope || rule->block->origin == ORIGIN_UA) &&
+            (!filtering || ancestors_may_match(rule->selector)) &&
             matches(rule->selector->right, e))
-            hits[hit_count++] = (hit_t){rule->block, rule->selector->specificity, rule->order,
-                                        rule->block->origin == ORIGIN_UA ? LEVEL_UA : LEVEL_AUTHOR,
-                                        rule->selector->pseudo};
+            add_hit(rule, 0);
+}
+
+static bool same_text(const char *a, const char *b);
+
+/* The sheets of the tree a node is in */
+static uint16_t scope_of(const node_t *n)
+{
+    const node_t *root = node_tree_root(n);
+    return node_is_shadow_root(root) ? root->scope : SCOPE_DOCUMENT;
+}
+
+/* exportparts of a host: the names its parts have outside, from names inside; false when none
+   goes out */
+static bool export_parts(const node_t *host, const char **names, unsigned *count)
+{
+    const char *list = node_attribute(host, a_exportparts);
+    unsigned kept = 0;
+    const char *out[8];
+    for (const char *p = list; p && *p && kept < 8;)
+    {
+        while (*p == ',' || is_space(*p))
+            ++p;
+        const char *inner = p;
+        while (*p && *p != ',' && *p != ':' && !is_space(*p))
+            ++p;
+        uint32_t inner_length = (uint32_t)(p - inner);
+        while (is_space(*p))
+            ++p;
+        const char *outer = inner;
+        uint32_t outer_length = inner_length;
+        if (*p == ':')
+        {
+            ++p;
+            while (is_space(*p))
+                ++p;
+            outer = p;
+            while (*p && *p != ',' && !is_space(*p))
+                ++p;
+            outer_length = (uint32_t)(p - outer);
+        }
+        while (*p && *p != ',')
+            ++p;
+        for (unsigned i = 0; inner_length && outer_length && i < *count && kept < 8; ++i)
+            if (text_size(names[i]) == inner_length && equal_part(names[i], inner, inner_length, false))
+                out[kept++] = page_text(outer, outer_length);
+    }
+    *count = 0;
+    for (unsigned i = 0; i < kept; ++i)
+        if (out[i])
+            names[(*count)++] = out[i];
+    return *count > 0;
+}
+
+/* The rules of other trees for an element: :host rules of its own shadow tree, ::slotted rules
+   of the trees whose slots show it, ::part rules of the trees around its tree */
+static void add_tree_hits(const node_t *e, const node_t *tree_host)
+{
+    if (alone || !media.author_styles)
+        return;
+    const node_t *saved = match_host;
+    if (e->shadow && e->shadow->scope != SCOPE_NONE)
+    {
+        match_host = e;
+        for (const rule_t *rule = host_rules; rule; rule = rule->next)
+            if (rule->scope == e->shadow->scope && matches(rule->selector->right, e))
+                add_hit(rule, -1);
+    }
+    int depth = 0;
+    for (const node_t *slot = e->slot; slot && depth < 32; slot = slot->slot)
+    {
+        ++depth;
+        const node_t *slot_host = node_tree_host(slot);
+        uint16_t scope = slot_host ? slot_host->shadow->scope : SCOPE_NONE;
+        if (scope == SCOPE_NONE)
+            continue;
+        for (const rule_t *rule = slotted_rules; rule; rule = rule->next)
+        {
+            if (rule->scope != scope)
+                continue;
+            match_host = 0;
+            if (!match_list(rule->selector->slotted, e))
+                continue;
+            match_host = slot_host;
+            if (matches(rule->selector->right, slot))
+                add_hit(rule, -depth);
+        }
+        if (!slot->parent || !slot->parent->shadow)
+            break; /* the slot is not shown by another slot */
+    }
+    const char *list = tree_host ? node_attribute(e, a_part) : 0;
+    if (list && part_rules)
+    {
+        const char *names[8];
+        unsigned count = 0;
+        for (const char *p = list; *p && count < 8;)
+        {
+            while (is_space(*p))
+                ++p;
+            const char *start = p;
+            while (*p && !is_space(*p))
+                ++p;
+            if (p > start)
+                names[count++] = page_text(start, (uint32_t)(p - start));
+            if (!names[count - 1])
+                --count;
+        }
+        depth = 0;
+        for (const node_t *host = tree_host; host && count && depth < 32;)
+        {
+            ++depth;
+            uint16_t scope = scope_of(host);
+            for (const rule_t *rule = part_rules; rule; rule = rule->next)
+            {
+                if (rule->scope != scope)
+                    continue;
+                bool named = false;
+                for (unsigned i = 0; i < count && !named; ++i)
+                    named = same_text(names[i], rule->selector->part);
+                if (!named)
+                    continue;
+                match_host = 0;
+                if (rule->selector->part_state->first &&
+                    !match_compound(rule->selector->part_state, e))
+                    continue;
+                match_host = node_tree_host(host);
+                if (matches(rule->selector->right, host))
+                    add_hit(rule, depth);
+            }
+            const node_t *outer = node_tree_host(host);
+            if (!outer || !export_parts(host, names, &count))
+                break;
+            host = outer;
+        }
+    }
+    match_host = saved;
 }
 
 static bool hit_before(const hit_t *a, const hit_t *b)
 {
     if (a->level != b->level)
         return a->level < b->level;
+    if (a->context != b->context)
+        return a->context < b->context;
     if (a->specificity != b->specificity)
         return a->specificity < b->specificity;
     return a->order < b->order;
@@ -7159,12 +7595,22 @@ enum
 
 static void apply_hits(context_t *c, uint8_t pseudo, int pass, custom_t **local)
 {
-    /* Normal declarations by level, then important ones: author and inline, then UA. */
-    for (int round = 0; round < 3; ++round)
+    /* Normal declarations by level, then important ones: author and inline, then UA. Important
+       ones of inner shadow trees win over outer ones. */
+    int low = 0, high = 0;
+    for (unsigned i = 0; i < hit_count; ++i)
+    {
+        low = hits[i].context < low ? hits[i].context : low;
+        high = hits[i].context > high ? hits[i].context : high;
+    }
+    for (int round = 0, context = high; round < 3;
+         round == 1 && context > low ? --context : (++round, context = high))
         for (unsigned i = 0; i < hit_count; ++i)
         {
             const hit_t *h = &hits[i];
             if (h->pseudo != pseudo)
+                continue;
+            if (round == 1 && h->context != context)
                 continue;
             if (round == 1 && h->level < LEVEL_AUTHOR)
                 continue;
@@ -7575,6 +8021,10 @@ static void style_element(node_t *e, const style_t *parent)
 {
     hit_count = 0;
     e->before = e->after = 0;
+    /* The rules of the element's tree, with its host as :host */
+    const node_t *tree_host = node_tree_host(e);
+    element_scope = tree_host ? tree_host->shadow->scope : SCOPE_DOCUMENT;
+    match_host = tree_host;
     if (e->id)
     {
         bucket_t *b = bucket_for(index_ids, e->id, false);
@@ -7594,18 +8044,20 @@ static void style_element(node_t *e, const style_t *parent)
     if (b)
         add_hits(b->rules, e);
     add_hits(universal, e);
+    add_tree_hits(e, tree_host);
+    match_host = 0;
     if (media.author_styles)
     {
         block_t *hint = hints(e);
         if (hint && hit_count < HIT_LIMIT)
-            hits[hit_count++] = (hit_t){hint, 0, 0, LEVEL_HINT, PSEUDO_NONE};
+            hits[hit_count++] = (hit_t){hint, 0, 0, LEVEL_HINT, PSEUDO_NONE, 0};
         const char *inline_style = node_attribute(e, a_style);
         if (inline_style && *inline_style && hit_count < HIT_LIMIT)
         {
             block_t *block = parse_declarations(
                 inline_style, inline_style + text_size(inline_style), ORIGIN_AUTHOR);
             if (block)
-                hits[hit_count++] = (hit_t){block, 0xFFFFFFFFu, 0, LEVEL_INLINE, PSEUDO_NONE};
+                hits[hit_count++] = (hit_t){block, 0xFFFFFFFFu, 0, LEVEL_INLINE, PSEUDO_NONE, 0};
         }
     }
     sort_hits();
@@ -7613,12 +8065,13 @@ static void style_element(node_t *e, const style_t *parent)
     if (!e->style)
         return;
     compute(e->style, parent, e, PSEUDO_NONE);
-    if (e->tag == TAG_HTML && !parent_element(e))
+    if (e->tag == TAG_HTML && !parent_element(e) && !tree_host)
         root_font = e->style->font_size;
     /* The overflow of the root, or of the body when the root has none, belongs to the window */
     const node_t *up = parent_element(e);
-    if ((e->tag == TAG_HTML && !up) ||
-        (e->tag == TAG_BODY && up && up->tag == TAG_HTML && !parent_element(up) && !root_overflow))
+    if (!tree_host &&
+        ((e->tag == TAG_HTML && !up) || (e->tag == TAG_BODY && up && up->tag == TAG_HTML &&
+                                         !parent_element(up) && !root_overflow)))
     {
         style_t *s = e->style;
         if (e->tag == TAG_HTML)
@@ -7697,6 +8150,21 @@ void css_style_alone(node_t *top)
     root_font = saved_root_font;
 }
 
+/* The style of the flat parent, for inheritance */
+static const style_t *parent_style(const node_t *node)
+{
+    const node_t *p = node_flat_parent(node);
+    return p && p->style ? p->style : &initial;
+}
+
+static void number_tree(node_t *node)
+{
+    if (node->first)
+        number_children(node);
+    if (node->type == NODE_ELEMENT && node->shadow && node->shadow->first)
+        number_children(node->shadow);
+}
+
 void css_style_document(node_t *document)
 {
     svg_forget();
@@ -7704,16 +8172,21 @@ void css_style_document(node_t *document)
         return;
     for (uint32_t i = 0; i < (1u << FILTER_BITS); ++i)
         ancestor_filter[i] = 0;
+    /* The styles of the last layout were in the memory just freed; nodes the flat tree does
+       not show (children no slot shows, what slots with assigned nodes hold, what is under
+       display: none) must not keep them */
+    for (node_t *n = document; n; n = node_walk_next(n, document))
+        n->style = n->before = n->after = 0;
     filtering = true;
+    /* The flat tree: hosts show their shadow trees, slots what is assigned to them */
     for (node_t *node = document; node;)
     {
-        if (node->first)
-            number_children(node);
+        number_tree(node);
         if (node->type == NODE_ELEMENT)
         {
-            const style_t *parent =
-                node->parent && node->parent->style ? node->parent->style : &initial;
-            style_element(node, parent);
+            if (node->shadow)
+                node_assign_slots(node);
+            style_element(node, parent_style(node));
             if (page_full())
             {
                 filtering = false;
@@ -7724,37 +8197,30 @@ void css_style_document(node_t *document)
            had came from the memory of an older layout, which is gone. */
         bool skip =
             node->type == NODE_ELEMENT && (!node->style || node->style->display == DISPLAY_NONE);
-        if (skip)
-            for (node_t *n = node->first; n && n != node;)
-            {
-                n->style = n->before = n->after = 0;
-                if (n->first)
-                    n = n->first;
-                else
-                {
-                    while (n != node && !n->next)
-                        n = n->parent;
-                    if (n != node)
-                        n = n->next;
-                }
-            }
-        if (node->first && !skip)
+        node_t *first = skip ? 0 : node_flat_first(node);
+        if (first)
         {
             if (node->type == NODE_ELEMENT)
                 filter_element(node, 1);
-            node = node->first;
+            node = first;
         }
         else
         {
-            while (node && !node->next)
+            for (;;)
             {
-                node = node->parent;
-                if (node && node->type == NODE_ELEMENT)
+                node_t *up = node_flat_parent(node);
+                node_t *next = up ? node_flat_next(node, up) : 0;
+                if (next || !up)
+                {
+                    node = next;
+                    break;
+                }
+                node = up;
+                if (node->type == NODE_ELEMENT)
                     filter_element(node, -1);
             }
             if (!node)
                 break;
-            node = node->next;
         }
     }
     filtering = false;
@@ -7813,6 +8279,9 @@ static bool same_layout(const style_t *a, const style_t *b)
         s->z_index = 0;
         s->masks = 0;
         s->mask_count = 0;
+        s->mask_image = s->mask_base = 0;
+        s->mask_size_kind = s->mask_repeat = 0;
+        s->mask_size[0] = s->mask_size[1] = s->mask_position[0] = s->mask_position[1] = (length_t){0};
         s->hidden = false;
         s->outline_style = 0;
         s->outline_width = s->outline_offset = 0;
@@ -7868,12 +8337,11 @@ static int restyle_subtree(node_t *top)
     int result = RESTYLE_NONE;
     for (node_t *node = top; node;)
     {
+        bool inside = true;
         if (node->type == NODE_ELEMENT && node->style)
         {
             style_t *old = node->style, *old_before = node->before, *old_after = node->after;
-            const style_t *parent =
-                node->parent && node->parent->style ? node->parent->style : &initial;
-            style_element(node, parent);
+            style_element(node, parent_style(node));
             if (css_restyled && node->style)
                 css_restyled(node);
             style_t *fresh = node->style;
@@ -7909,26 +8377,26 @@ static int restyle_subtree(node_t *top)
             node->style = old;
             node->before = old_before;
             node->after = old_after;
-            if (old->display == DISPLAY_NONE)
-            {
-                /* nothing inside is shown */
-                while (node && node != top && !node->next)
-                    node = node->parent;
-                if (!node || node == top)
-                    break;
-                node = node->next;
-                continue;
-            }
+            inside = old->display != DISPLAY_NONE; /* nothing inside is shown */
         }
-        if (node->first)
-            node = node->first;
+        node_t *first = inside ? node_flat_first(node) : 0;
+        if (first)
+            node = first;
         else
         {
-            while (node && node != top && !node->next)
-                node = node->parent;
-            if (!node || node == top)
-                break;
-            node = node->next;
+            for (;;)
+            {
+                if (node == top)
+                    return result;
+                node_t *up = node_flat_parent(node);
+                node_t *next = up ? node_flat_next(node, up) : 0;
+                if (next || !up)
+                {
+                    node = next;
+                    break;
+                }
+                node = up;
+            }
         }
     }
     return result;
@@ -7942,11 +8410,11 @@ static int restyle_paths(const node_t *before, const node_t *after, uint8_t bit,
     for (unsigned k = 0; k < 2 && result != RESTYLE_LAYOUT; ++k)
     {
         const node_t *top = 0;
-        for (const node_t *n = ends[k]; n; n = n->parent)
+        for (const node_t *n = ends[k]; n; n = node_flat_parent(n))
         {
             /* Common ancestors keep their state */
             bool common = false;
-            for (const node_t *m = ends[1 - k]; m && !common; m = m->parent)
+            for (const node_t *m = ends[1 - k]; m && !common; m = node_flat_parent(m))
                 common = m == n;
             if (common)
                 break;

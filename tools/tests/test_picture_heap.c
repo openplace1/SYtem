@@ -1,7 +1,8 @@
 /* Host test of apps/gui/lib/picture_heap.c, the heap the picture decoders use in desktop
    programs: the decoders are built with their heap_* calls going to gui_heap_* (as the
    Makefile's objcopy does), shared memory comes from calloc, and every file given (or every file
-   of a folder given) is decoded with a limit of 4 million pixels. After each picture is freed,
+   of a folder given) is decoded with a limit of 4 million pixels, JPEG ones also at 1/8 of their
+   sides (picture_decode_small). After each picture is freed,
    no shared memory may be left: a block kept would stay mapped in the program for good.
    Usage: test_picture_heap file|folder ... */
 #include <dirent.h>
@@ -52,7 +53,54 @@ static int32_t shm_unmap(uint32_t id)
     return 0;
 }
 
-static unsigned files, decoded, failed;
+static unsigned files, decoded, failed, small;
+
+static unsigned luma(uint32_t c)
+{
+    return ((c >> 16 & 255u) * 77u + (c >> 8 & 255u) * 150u + (c & 255u) * 29u) >> 8;
+}
+
+/* A JPEG decoded at 1/8 of its sides: each pixel is near the mean of its 8 x 8 pixels whole */
+static void check_small(const char *path, const uint8_t *data, uint32_t size, const picture_t *whole)
+{
+    if (data[0] != 0xFF || data[1] != 0xD8 || whole->width < 8 || whole->height < 8)
+        return;
+    picture_t part = {0};
+    if (picture_decode_small(data, size, 4u * 1024u * 1024u, whole->width / 8u, whole->height / 8u, &part) != 0)
+    {
+        printf("FAIL %s: not decoded at 1/8\n", path);
+        ++failed;
+        return;
+    }
+    ++small;
+    if (part.width != (whole->width + 7u) / 8u || part.height != (whole->height + 7u) / 8u)
+    {
+        printf("FAIL %s: 1/8 of %ux%u is %ux%u\n", path, whole->width, whole->height, part.width, part.height);
+        ++failed;
+    }
+    else
+    {
+        /* Brightness is exact; color of subsampled pictures is a mean of 16 x 16 pixels there */
+        unsigned worst = 0;
+        for (uint32_t y = 0; y + 1u < part.height; ++y)
+            for (uint32_t x = 0; x + 1u < part.width; ++x)
+            {
+                unsigned sum = 0;
+                for (uint32_t dy = 0; dy < 8u; ++dy)
+                    for (uint32_t dx = 0; dx < 8u; ++dx)
+                        sum += luma(whole->pixels[(y * 8u + dy) * whole->width + x * 8u + dx]);
+                int mean = (int)(sum / 64u), got = (int)luma(part.pixels[y * part.width + x]);
+                unsigned off = (unsigned)(mean > got ? mean - got : got - mean);
+                worst = off > worst ? off : worst;
+            }
+        if (worst > 16u)
+        {
+            printf("FAIL %s: a pixel at 1/8 is %u away from the brightness of its block\n", path, worst);
+            ++failed;
+        }
+    }
+    picture_free(&part);
+}
 
 static void decode(const char *path)
 {
@@ -77,6 +125,7 @@ static void decode(const char *path)
         for (uint32_t i = 0; i < picture.width * picture.height; ++i)
             sum += picture.pixels[i];
         (void)sum;
+        check_small(path, data, (uint32_t)size, &picture);
         picture_free(&picture);
     }
     if (live)
@@ -119,7 +168,7 @@ int main(int argc, char **argv)
     fake_api.shm_unmap = shm_unmap;
     for (int i = 1; i < argc; ++i)
         visit(argv[i]);
-    printf("test_picture_heap: %u files, %u decoded, at most %u blocks at once, %u failed\n", files, decoded, most,
-           failed);
-    return failed || !decoded ? 1 : 0;
+    printf("test_picture_heap: %u files, %u decoded (%u JPEG also at 1/8), at most %u blocks at once, %u failed\n",
+           files, decoded, small, most, failed);
+    return failed || !decoded || !small ? 1 : 0;
 }

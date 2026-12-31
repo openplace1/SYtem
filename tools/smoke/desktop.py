@@ -301,7 +301,7 @@ def start_session(iso, demo_disk, temporary):
         try:
             read_until(process, b"sytem:/> ", 60)
             qmp = Qmp(qmp_path)
-            type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+            put_settings(process)
             type_line(process, "rm /GUI/RECENT.CFG")
             process.stdin.write(b"desktop\n")
             process.stdin.flush()
@@ -376,7 +376,7 @@ def setup_tree_session(iso, demo_disk, temporary):
     try:
         read_until(process, b"sytem:/> ", 60)
         qmp = Qmp(qmp_path)
-        type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+        put_settings(process)
         process.stdin.write(b"desktop\n")
         process.stdin.flush()
         wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s), "desktop for Setup's tree", 60)
@@ -429,6 +429,46 @@ def setup_tree_session(iso, demo_disk, temporary):
         process.kill()
         process.wait()
         Path(disk).unlink(missing_ok=True)
+
+
+def default_look_session(iso, demo_disk, temporary):
+    """The default look (README: Pulpit i ikony): without /GUI/SETUP.CFG, as on a live USB stick that
+    never showed the welcome, the desktop has the Light theme on the Silk picture, what the
+    welcome offers first: the wallpaper is light and has many colors (not a gradient), the Start
+    panel is light and the accent stays blue."""
+    disk = str(Path(temporary) / "default-look.img")
+    shutil.copyfile(demo_disk, disk)
+    qmp_path = str(Path(temporary) / "look-qmp.sock")
+    dump = str(Path(temporary) / "look-screen.ppm")
+    process = start_qemu(iso, disk, qmp_path)
+
+    def brightness(color):
+        return ((color >> 16) + (color >> 8 & 255) + (color & 255)) // 3
+
+    try:
+        read_until(process, b"sytem:/> ", 60)
+        qmp = Qmp(qmp_path)
+        type_line(process, "rm /GUI/SETUP.CFG")
+        process.stdin.write(b"desktop\n")
+        process.stdin.flush()
+        wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s), "the desktop in its default look", 60)
+        qmp.move(790, 300)
+        time.sleep(3)
+        screen = qmp.screen(dump)
+        wall = [pixel(screen, x, y) for y in range(40, 480, 8) for x in range(300, 640, 8)]
+        average = sum(brightness(c) for c in wall) // len(wall)
+        if average < 0x90 or len(set(wall)) < 200:
+            raise AssertionError(f"Default look: the wallpaper is not Silk (brightness {average}, {len(set(wall))} colors)")
+        qmp.key("meta_l")
+        time.sleep(2)
+        panel = brightness(pixel(qmp.screen(dump), 300, 420))
+        if panel < 0xC0:
+            raise AssertionError(f"Default look: the Start panel is not light ({panel})")
+        qmp.key("esc")
+        return "PASS default look: the Light theme on Silk without SETUP.CFG, a light Start, the blue accent"
+    finally:
+        process.kill()
+        process.wait()
 
 
 def setup_search_session(iso, demo_disk, temporary):
@@ -523,7 +563,7 @@ def lock_session(iso, demo_disk, temporary):
     try:
         read_until(process, b"sytem:/> ", 60)
         qmp = Qmp(qmp_path)
-        type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+        put_settings(process)
         process.stdin.write(b"desktop\n")
         process.stdin.flush()
         wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s), "desktop for the lock", 60)
@@ -735,7 +775,7 @@ def bar_colors_session(iso, demo_disk, temporary):
         shown = []
         for config in (None, "DARK"):
             if config:
-                type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+                put_settings(process)
             process.stdin.write(b"desktop\n")
             process.stdin.flush()
             wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s), "desktop for taskbar colors", 60)
@@ -801,7 +841,7 @@ def data_files_session(iso, demo_disk, temporary):
     size = len(read_disk_file(disk, "/Docs/ReadMe.txt"))
     # one file for both: SETUP.CFG takes THEME=, the theme takes the colors
     body = (b"THEME=TEST\r\ndesktop_top=C00000 desktop_bottom=C00000 accent=00A000\r\n"
-            b"window=GGGGGG\r\nnonsense\r\n")
+            b"window=GGGGGG\r\nnonsense\r\nWALLPAPER=GRADIENT\r\nACCENT=THEME\r\n")
     replace_disk_file(disk, "/Docs/ReadMe.txt", body + b"#" + b"-" * (size - len(body) - 3) + b"\r\n")
     qmp_path = str(Path(temporary) / "data-qmp.sock")
     dump = str(Path(temporary) / "data-screen.ppm")
@@ -810,7 +850,7 @@ def data_files_session(iso, demo_disk, temporary):
         read_until(process, b"sytem:/> ", 60)
         qmp = Qmp(qmp_path)
         themes = type_line(process, "ls /GUI/Themes")
-        for line in ("cp /Docs/ReadMe.txt /GUI/Themes/TEST.CFG", "cp /Docs/ReadMe.txt /GUI/SETUP.CFG",
+        for line in ("cp /Docs/ReadMe.txt /GUI/Themes/TEST.CFG", "rm /GUI/SETUP.CFG", "cp /Docs/ReadMe.txt /GUI/SETUP.CFG",
                      "rm /GUI/MODES.CFG"):
             type_line(process, line)
         process.stdin.write(b"desktop\n")
@@ -956,7 +996,7 @@ def icon_set_session(iso, demo_disk, temporary):
         type_line(process, "mkdir /GUI/Icons/Test")
         type_line(process, "cp /Docs/ReadMe.txt /GUI/Icons/Test/FILES.ICN")
         type_line(process, "cp /GUI/Icons/Color/BROWSER.SIC /GUI/Icons/Test/BROWSER.SIC")
-        type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+        put_settings(process)
         process.stdin.write(b"desktop\n")
         process.stdin.flush()
         wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s), "desktop for icon sets", 60)
@@ -1192,7 +1232,7 @@ def access_session(iso, demo_disk, temporary):
     try:
         read_until(process, b"sytem:/> ", 60)
         qmp = Qmp(qmp_path)
-        type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+        put_settings(process)
         process.stdin.write(b"desktop\n")
         process.stdin.flush()
         time.sleep(8)  # magnified: the taskbar is out of sight
@@ -1283,7 +1323,7 @@ def night_session(iso, demo_disk, temporary):
     disk = str(Path(temporary) / "night.img")
     shutil.copyfile(demo_disk, disk)
     size = len(read_disk_file(disk, "/Docs/ReadMe.txt"))
-    body = b"NIGHTLIGHT=ON\r\nNIGHTFROM=0\r\nNIGHTTO=24\r\n"
+    body = b"NIGHTLIGHT=ON\r\nNIGHTFROM=0\r\nNIGHTTO=24\r\n" + BLUE_LOOK
     replace_disk_file(disk, "/Docs/ReadMe.txt", body + b"#" + b"-" * (size - len(body) - 3) + b"\r\n")
     qmp_path = str(Path(temporary) / "night-qmp.sock")
     dump = str(Path(temporary) / "night-screen.ppm")
@@ -1291,7 +1331,7 @@ def night_session(iso, demo_disk, temporary):
     try:
         read_until(process, b"sytem:/> ", 60)
         qmp = Qmp(qmp_path)
-        type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+        put_settings(process)
         process.stdin.write(b"desktop\n")
         process.stdin.flush()
         accent = DESKTOP_ACCENT
@@ -1559,7 +1599,7 @@ def evening_session(iso, demo_disk, temporary):
         disk = str(Path(temporary) / "evening.img")
         shutil.copyfile(demo_disk, disk)
         size = len(read_disk_file(disk, "/Docs/ReadMe.txt"))
-        body = b"THEME=BLUE\r\nEVENINGTHEME=DARK\r\n" + (b"NIGHTFROM=0\r\nNIGHTTO=24\r\n" if always
+        body = BLUE_LOOK + b"EVENINGTHEME=DARK\r\n" + (b"NIGHTFROM=0\r\nNIGHTTO=24\r\n" if always
                                                        else b"NIGHTFROM=5\r\nNIGHTTO=5\r\n" if always is False
                                                        else b"NIGHTFROM=20\r\nNIGHTTO=7\r\n")
         replace_disk_file(disk, "/Docs/ReadMe.txt", body + b"#" + b"-" * (size - len(body) - 3) + b"\r\n")
@@ -1570,7 +1610,7 @@ def evening_session(iso, demo_disk, temporary):
         try:
             read_until(process, b"sytem:/> ", 60)
             qmp = Qmp(qmp_path)
-            type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+            put_settings(process)
             process.stdin.write(b"desktop\n")
             process.stdin.flush()
             # the Start sign in the accent of the theme shown: Dark's (388BFD) in the evening
@@ -1612,7 +1652,7 @@ def flat_session(iso, demo_disk, temporary):
     disk = str(Path(temporary) / "flat.img")
     shutil.copyfile(demo_disk, disk)
     size = len(read_disk_file(disk, "/Docs/ReadMe.txt"))
-    body = b"TASKSTYLE=FLAT\r\n"
+    body = b"TASKSTYLE=FLAT\r\n" + BLUE_LOOK
     replace_disk_file(disk, "/Docs/ReadMe.txt", body + b"#" + b"-" * (size - len(body) - 3) + b"\r\n")
     qmp_path = str(Path(temporary) / "flat-qmp.sock")
     dump = str(Path(temporary) / "flat-screen.ppm")
@@ -1620,7 +1660,7 @@ def flat_session(iso, demo_disk, temporary):
     try:
         read_until(process, b"sytem:/> ", 60)
         qmp = Qmp(qmp_path)
-        type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+        put_settings(process)
         process.stdin.write(b"desktop\n")
         process.stdin.flush()
         # Start's sign in the middle of the 48x40 button at the bottom left: squares of 13
@@ -1748,7 +1788,7 @@ def animation_session(iso, demo_disk, temporary):
         try:
             read_until(process, b"sytem:/> ", 60)
             qmp = Qmp(qmp_path)
-            type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+            put_settings(process)
             process.stdin.write(b"desktop\n")
             process.stdin.flush()
             desk = wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s),

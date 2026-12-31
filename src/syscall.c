@@ -676,6 +676,9 @@ void syscall_dispatch(trap_frame_t *f)
     case SYS_BRK:
         f->rax = process_brk(a);
         break;
+    case SYS_DISCARD:
+        f->rax = (uint32_t)process_discard(a, b);
+        break;
     case SYS_MMAP:
         f->rax = 0;
         if (!d || (user_text(d, first_text, TEXT_CAPACITY) && account_may_read(self, first_text)))

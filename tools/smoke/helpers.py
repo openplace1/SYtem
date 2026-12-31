@@ -25,6 +25,9 @@ ROOT = Path(__file__).resolve().parent.parent.parent  # the repository
 
 DESKTOP_ACCENT = 0x2F81F7
 DESKTOP_MENU = 0x22272E
+# The look of the smoke disk's SETUP.CFG (tools/smoke/SETUP.CFG), for tests that write their own
+# settings and look at the dark blue gradient rather than the default Silk picture
+BLUE_LOOK = b"THEME=BLUE\r\nWALLPAPER=GRADIENT\r\nACCENT=THEME\r\n"
 QCODES = {" ": ["spc"], "\n": ["ret"], "/": ["slash"], ".": ["dot"], "-": ["minus"],
           ":": ["shift", "semicolon"], "?": ["shift", "slash"], "=": ["equal"],
           "+": ["shift", "equal"], "&": ["shift", "7"], "_": ["shift", "minus"],
@@ -66,6 +69,13 @@ def start_qemu(iso, disk, qmp_path=None, extra=(), desktop_boot=False, nic=("-ni
     command += list(extra)
     return subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
+
+
+def put_settings(process):
+    """/GUI/SETUP.CFG becomes /Docs/ReadMe.txt, which a test filled with its settings; cp does
+    not overwrite, and the smoke disk has a SETUP.CFG of its own (the blue look)."""
+    type_line(process, "rm /GUI/SETUP.CFG")
+    return type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
 
 
 def type_line(process, line, prompt="sytem:/> ", timeout=10):

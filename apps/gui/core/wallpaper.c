@@ -842,7 +842,9 @@ static void load_image(void)
     const char *error = image_load(slide_path, &picture);
     if (error)
     {
-        notify(error);
+        /* a system without the pictures (the CD alone) shows the theme's gradient quietly */
+        if (!text_same_nocase(slide_path, GUI_DEFAULT_WALLPAPER))
+            notify(error);
         return;
     }
     uintptr_t address = 0;

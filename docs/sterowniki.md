@@ -311,8 +311,20 @@ Tryb monitora mniejszy niż pulpit, z przeplotem albo za szybki dla portu jest o
 
 **Monitor podłączony już przy starcie.** Wtedy BIOS Toshiby daje potok A monitorowi (HDMI, u
 nas 1024×768) i zostawia panel wyłączony. Sterownik to rozpoznaje (port VGA/HDMI na potoku A,
-port `PCH_LVDS` wyłączony; `gpu_port_on_pipe_a`), pisze w logu `the firmware shows the desktop
-on HDMI C (pipe A); the laptop's panel gets pipe B` i robi z panelu drugi ekran: potok B w
+port `PCH_LVDS` wyłączony; `gpu_port_on_pipe_a`) i przed startem pulpitu oddaje potok A
+z powrotem panelowi (`panel_back_to_a`, gdy `MODESET` i `DETECT` są włączone): gasi plane A,
+zatrzymuje potok A z portem monitora, uruchamia go na porcie LVDS w natywnym trybie z EDID panelu
+(te same kroki co niżej, tylko na rejestrach potoku A: `on_pipe` w `gpu_output.c`), przestawia
+PWM podświetlenia na potok A, zmienia rozmiar pulpitu (`DRIVER_DEVICE_GPU_RESIZE`) i pisze w logu
+`Screens: the monitor on HDMI C had pipe A at start-up; the laptop's panel has it again`. Dalej
+monitor jest zwykłym drugim ekranem na potoku B, jak po podłączeniu w trakcie pracy, więc
+działają wszystkie wybory: lustro, rozszerzenie i sam monitor w jego rozdzielczości. Gdy panel
+nie ruszy, sterownik odtwarza wyjście firmware z rejestrów (`gpu_output_of_pipe_a`: czasy potoku
+A, polaryzacje synchronizacji z portu, zegar z dzielników PCH DPLL A) i oddaje potok A monitorowi.
+
+Gdy to się nie uda (albo `MODESET=OFF`), zostaje dawna droga: sterownik pisze w logu
+`the firmware shows the desktop on HDMI C (pipe A); the laptop's panel gets pipe B` i robi z
+panelu drugi ekran: potok B w
 trybie z EDID panelu (pin 3), DPLL B w trybie LVDS (dzielniki w granicach Linuksa dla paneli
 Ironlake: jeden kanał p2 14, dwa kanały p2 7; liczbę kanałów i głębię koloru bierze z bitów,
 które BIOS zostawił w `PCH_LVDS`, a gdy ich nie ma, jeden kanał do 112 MHz), port LVDS włączony
@@ -323,13 +335,21 @@ bokach). W tym przypadku **Tylko drugi ekran** zostawia panel ciemny, a **Tylko 
 wyłącza port monitora (wraca po zmianie wyboru); Ustawienia pokazują panel jako „ekran
 laptopa”. Innych monitorów sterownik wtedy nie szuka.
 
+**Próby na sprzęcie.** Plik `/SYSTEM/GPUDEBUG.CFG` (czytany przy każdym włączeniu i wyłączeniu
+drugiego ekranu) ze słowem `SLOW` sprawia, że `GPU.DRV` zapisuje w logu każdy krok (`Debug: …`)
+i czeka po nim 3 sekundy (zmianę układu w jądrze i wiadomość dla kompozytora osobno, bit 9 `DRIVER_DEVICE_GPU_EXTEND`; po każdej z nich przez 10 sekund linia co sekundę; potem przez 20 sekund kompozytor czeka 1,5 s po każdym kroku i obrazie, a jądro zapisuje linie `Trace:` o otwarciu ekranu, obrazach i rysowaniu na GPU), więc zdalny dostęp zdąży pobrać log przed krokiem, który zamraża
+komputer; `PLANEAOFF` wyłącza plane A dla samego monitora (dawne zachowanie), `PANELON` zostawia
+wtedy panel zasilony, a `NOGPU` przed wiadomością dla kompozytora wyłącza do następnego startu
+rysowanie na GPU dla programów i kopie GPU.
+
 **Ustawienia → Ekran → Drugi ekran** (pokazuje się, gdy działa `GPU.DRV`) mówi, jaki monitor
 jest podłączony (nazwa z EDID, port, tryb, odświeżanie) i co robi, i daje wybór jak Win+P:
 **Oba ekrany** (domyślnie), **Tylko drugi ekran** (pulpit dostaje natywną rozdzielczość monitora,
-tym samym szerokim buforem w RAM co rozszerzony pulpit, układ `EXTEND_MONITOR`: plane A gaśnie, a
-panel laptopa wyłącza sekwencer zasilania, najpierw podświetlenie; gdy jądro odmówi, monitor
-pokazuje pulpit panelu przeskalowany jak w lustrze; bez potwierdzenia w 15 sekund wracają oba
-ekrany), **Tylko ekran laptopa** (potok B wyłączony), **Rozszerz pulpit** i **Rozszerz w lewo**
+tym samym szerokim buforem w RAM co rozszerzony pulpit, układ `EXTEND_MONITOR`: plane A dalej czyta
+lewy górny róg bufora (wyłączenie go przy działającym potoku zamroziło laptopa), a panel laptopa
+wyłącza sekwencer zasilania, najpierw podświetlenie; gdy jądro odmówi, monitor pokazuje pulpit
+panelu przeskalowany jak w lustrze; bez potwierdzenia w 15 sekund wracają oba ekrany), **Tylko
+ekran laptopa** (potok B wyłączony), **Rozszerz pulpit** i **Rozszerz w lewo**
 (niżej). Wybór zapisuje `/SYSTEM/GPU.CFG` jako `DISPLAY=MIRROR`, `EXTERNAL`, `LAPTOP`, `EXTEND`
 albo `EXTENDLEFT`; `DETECT=OFF` wyłącza
 szukanie monitora całkiem (potok B nie jest wtedy ruszany). Sprawdzenie, które trwa 100 ms albo
@@ -444,7 +464,12 @@ silniku renderowania i dostaje polecenia przez jego pierścień (ring). Pierści
 stanu (HWS) i obszar roboczy ma jądro (`src/drivers/gpu_ring.c`, `src/drivers/igd.c`):
 leżą w pamięci grafiki zaraz za trzema buforami przełączania stron i przechodzą te same
 kontrole co bufory (pamięć zabrana przez oprogramowanie układowe, jeden ciąg w GTT, nie RAM,
-nieużywana przez inną płaszczyznę ani kursor). Każde polecenie układa jądro i sprawdza, że
+nieużywana przez inną płaszczyznę ani kursor). Procesor sięga do tego obszaru przez własne
+okno (ostatnie 4 MiB okna obrazu, `DEVICE_GPU_AREA`), nie przez mapowanie obrazu: rozszerzony
+pulpit podmienia to mapowanie na swój bufor, a bufor samego monitora 1920x1080 (8100 KiB) jest
+mniejszy niż trzy bufory panelu, więc pierścień wypadał poza nie i laptop zamarzał przy
+**Tylko drugi ekran** (większy bufor rozszerzonego pulpitu przyjmował polecenia pierścienia
+jako piksele). Każde polecenie układa jądro i sprawdza, że
 każdy bajt prostokąta leży w buforach albo w tym obszarze, więc GPU nie pisze nigdzie
 indziej. Sterownik `GPU.DRV` tylko na to pozwala i nie zapisze rejestrów pierścienia.
 
@@ -472,8 +497,12 @@ zdąży, procesor kopiuje te prostokąty sam, a akceleracja się wyłącza.
 oprogramowanie układowe ma tylko kilkadziesiąt MiB, więc powierzchnie okien i stan potoku 3D
 muszą leżeć w zwykłym RAM, który jądro wpisuje do GTT za tą pamięcią
 (`src/drivers/gtt_space.c`). Robi to tylko jądro: przydziela zakresy GTT, wpisuje ramki i po
-zwolnieniu kieruje wpisy na wyzerowaną stronę zapasową (jak i915). Blitter może z takiego RAM
-czytać, ale nie pisać do niego.
+zwolnieniu kieruje wpisy na wyzerowaną stronę zapasową (jak i915). Przed pierwszym wpisem kieruje
+tam cały ten zakres (oprogramowanie układowe zostawia w nim, co chce; log mówi, ile wpisów było
+ważnych), a każde mapowanie dostaje za końcem jedną stronę zapasową: odczyt odrobinę za
+powierzchnią trafia w zera zamiast w przypadkowy adres (na Toshibie 42 tysiące z 57 tysięcy
+wpisów były ważne).
+Blitter może z takiego RAM czytać, ale nie pisać do niego.
 
 Po samoteście jądro sprawdza na 1 MiB RAM dwa sposoby: wpisy z podglądaniem pamięci podręcznej
 procesora (snooped) i wpisy bez niego, gdy procesor najpierw odsyła linie przez `clflush`. Za

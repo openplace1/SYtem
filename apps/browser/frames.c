@@ -253,12 +253,7 @@ static bool start(frame_t *f)
 
 static node_t *following(node_t *n)
 {
-    if (n->first)
-        return n->first;
-    for (; n; n = n->parent)
-        if (n->next)
-            return n->next;
-    return 0;
+    return node_walk_next(n, 0);
 }
 
 void frames_update(node_t *document)

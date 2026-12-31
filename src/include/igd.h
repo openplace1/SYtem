@@ -104,7 +104,7 @@ int32_t igd_mirror(bool on);
    sizes do not fit, PROCESS_NO_MEMORY without the RAM or the GTT for it. The caller tells the
    session (session_display_changed). igd_info page 10: on, width << 16 | height, pages,
    failures. */
-int32_t igd_extend(uint32_t layout, uint32_t width, uint32_t height); /* 0 off, else EXTEND_* + 1 */
+int32_t igd_extend(uint32_t layout, uint32_t width, uint32_t height, bool plane_a_off); /* 0 off, else EXTEND_* + 1 */
 /* While the extended desktop is on: video gets the wide buffer and screens the screens' places
    in it (either may be 0); false while it is off */
 struct video_info;

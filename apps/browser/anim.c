@@ -503,7 +503,8 @@ static const style_t *parent_style(node_t *node, uint8_t pseudo)
 {
     if (pseudo)
         return node->style;
-    return node->parent && node->parent->type == NODE_ELEMENT ? node->parent->style : 0;
+    const node_t *parent = node_flat_parent(node);
+    return parent && parent->type == NODE_ELEMENT ? parent->style : 0;
 }
 
 static unsigned animation_count(const style_t *s)
@@ -760,7 +761,7 @@ static void inherit_down(node_t *node, const values_t *before, const values_t *a
     bool hidden = (changed & 1u << CHANNEL_VISIBILITY) != 0;
     if (!color && !hidden)
         return;
-    for (node_t *n = node->first; n && n != node;)
+    for (node_t *n = node_flat_first(node); n;)
     {
         style_t *s = n->type == NODE_ELEMENT ? n->style : 0;
         bool inside = s && s->display != DISPLAY_NONE;
@@ -768,15 +769,7 @@ static void inherit_down(node_t *node, const values_t *before, const values_t *a
             s->color = after->color;
         if (s && hidden && s->hidden == before->hidden)
             s->hidden = after->hidden;
-        if (inside && n->first)
-        {
-            n = n->first;
-            continue;
-        }
-        while (n != node && !n->next)
-            n = n->parent;
-        if (n != node)
-            n = n->next;
+        n = node_flat_walk(n, node, inside);
     }
     /* Anonymous boxes have styles of their own */
     const box_t *b = node->box;
@@ -992,15 +985,7 @@ void anim_styled(node_t *document)
             if (n->style)
                 restyled(n);
         }
-        if (n->first && shown)
-            n = n->first;
-        else
-        {
-            while (n && !n->next)
-                n = n->parent;
-            if (n)
-                n = n->next;
-        }
+        n = node_flat_walk(n, document, shown);
     }
     for (unsigned i = record_count; i-- > 0;)
         if (!records[i]->seen)

@@ -328,6 +328,7 @@ static void flush(void)
     else
         (void)app_api->display_present(back_shm, rects, dirty_count);
     dirty_count = 0;
+    slow_step("Debug: a picture was drawn and presented");
     glass_frame(started);
     fps_count(started);
 }

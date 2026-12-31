@@ -56,6 +56,7 @@ enum
     /* Version 18 */
     SYS_LOG,          /* op, text or buffer, capacity (log_api.h LOG_*) */
     /* Version 19 */
-    SYS_GPU           /* op, buffer (gpu_draw.h GPU_*) */
+    SYS_GPU,          /* op, buffer (gpu_draw.h GPU_*) */
+    SYS_DISCARD       /* address, size: heap pages go back, zero again when touched */
 };
 #endif

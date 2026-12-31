@@ -381,6 +381,7 @@ def main(iso, demo_disk):
         print(screens_left_session(iso, demo_disk, temporary), flush=True)
         print(animation_session(iso, demo_disk, temporary), flush=True)
         print(start_session(iso, demo_disk, temporary), flush=True)
+        print(default_look_session(iso, demo_disk, temporary), flush=True)
         print(setup_search_session(iso, demo_disk, temporary), flush=True)
         print(setup_tree_session(iso, demo_disk, temporary), flush=True)
         print(lock_session(iso, demo_disk, temporary), flush=True)

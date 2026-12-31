@@ -7,7 +7,7 @@
    (lib/heap.h), with chunked transfers joined and gzip unpacked. https:// goes over TLS 1.3
    (tls/tls.h), whose errors http_error also explains. */
 
-#define HTTP_PATH_CAPACITY 2048u
+#define HTTP_PATH_CAPACITY 8192u
 #define HTTP_REDIRECT_LIMIT 5u
 
 enum

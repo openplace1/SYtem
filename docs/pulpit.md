@@ -68,7 +68,8 @@ Dane pulpitu, które dawniej były w kodzie, też są plikami tekstowymi w `/GUI
 | `/GUI/FILES.CFG` | Sortowanie, szerokość i widoczność kolumn oraz widok Files (`VIEW=DETAILS` albo `ICONS`), wspólne dla wszystkich okien Files |
 
 Brak któregoś z tych plików albo linia, której program nie rozumie, nie
-psuje pulpitu: program bierze wartości domyślne (motyw Blue, 800x600,
+psuje pulpitu: program bierze wartości domyślne (motyw Light z tapetą Silk,
+jak na pierwszej stronie ekranu powitalnego, 800x600,
 angielskie nazwy miesięcy…) albo pomija tę linię i zapisuje to w logu
 systemowym, np. `/GUI/Themes/Test.cfg line 3: a color is not understood
 (PART=RRGGBB); the theme keeps the color it had`.
@@ -405,9 +406,15 @@ krawędzi i czy wypełniają kolumny, czy wiersze.
 
 Tłem jest gradient, jeden kolor albo obraz (BMP, PNG, JPEG, GIF, WebP). Dla gradientu Settings proponuje
 kilkanaście par kolorów, a dla jednego koloru 15 barw; pierwsza próbka (T)
-wraca do kolorów motywu. Dysk demonstracyjny ma w `/Pictures/Wallpapers` 14 tapet
-1024×768 (rysuje je `tools/make_wallpapers.py`; bez biblioteki Pillow powstaje
-tylko mała `HILLS.BMP`), które Settings pokazuje jako miniatury. Obraz można
+wraca do kolorów motywu. Dysk demonstracyjny ma w `/Pictures/Wallpapers` 10 tapet
+1920×1080 w JPEG: Alpine, Aurora, City, Dunes, Dusk, Forest, Lagoon, Nebula, Rings i
+Silk, oraz małą `Hills.bmp` do prób dopasowania. Rysuje je `tools/make_wallpapers.py`
+z warstw szumu, światła i sylwetek (gwiazdy, okna, zmarszczki wody, skały i śnieg), każdą
+ze stałego ziarna, więc każde budowanie daje te same pliki; bez bibliotek Pillow i numpy
+powstaje tylko `Hills.bmp`. Settings pokazuje je jako miniatury. Miniatury (Settings,
+ekran powitalny, Files) dekodują duże pliki JPEG w 1/8 boku, ze średnich bloków 8×8: dekoder
+trzyma wtedy tylko współczynnik DC każdego bloku i pomija skany AC, więc tapeta 1920×1080
+zajmuje ok. 100 KB zamiast ponad 20 MB i miniatury powstają także przy 64 MB RAM. Obraz można
 rozciągnąć (Stretch), wyśrodkować (Center), powielić (Tile), powiększyć do
 wypełnienia ekranu z przycięciem brzegów (Fill) albo zmieścić w całości (Fit);
 przy Center, Tile i Fit wolne miejsce ma wybrany kolor. Pokaz slajdów zmienia

@@ -29,7 +29,7 @@ def glass_session(iso, demo_disk, temporary):
         try:
             read_until(process, b"sytem:/> ", 60)
             qmp = Qmp(qmp_path)
-            type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+            put_settings(process)
             process.stdin.write(b"desktop\n")
             process.stdin.flush()
             wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s), f"desktop with {name} glass", 60)
@@ -235,7 +235,7 @@ def gpu_sim_session(iso, demo_disk, temporary):
                 hang = type_line(process, "Tests/RECOVER.BIN", timeout=20)
                 if "no GPU.DRV answers" not in hang:
                     raise AssertionError(f"RECOVER.BIN without an Ironlake GPU:\n{hang}")
-            type_line(process, "cp /Docs/ReadMe.txt /GUI/SETUP.CFG")
+            put_settings(process)
             process.stdin.write(b"desktop\n")
             process.stdin.flush()
             wait_screen(qmp, dump, lambda s: s[:2] == (800, 600) and taskbar_shown(s), f"desktop with GPUSIM={mode}", 60)

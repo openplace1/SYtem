@@ -8,6 +8,10 @@ option {
   display: block;
 }
 
+slot {
+  display: contents;
+}
+
 [hidden], area, base, basefont, datalist, head, link, meta, noembed, noframes, param, rp,
 script, style, template, title, col, colgroup, track, source {
   display: none;

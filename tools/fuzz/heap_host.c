@@ -22,3 +22,7 @@ void heap_shrink(void *block, uint32_t size)
     (void)block;
     (void)size;
 }
+
+void heap_give_back(void)
+{
+}

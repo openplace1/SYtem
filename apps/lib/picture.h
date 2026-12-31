@@ -29,6 +29,11 @@ bool picture_size(const uint8_t *data, uint32_t size, uint32_t *width, uint32_t 
 /* Decodes a picture of at most pixel_limit pixels; 0 or a PICTURE_* error. */
 int32_t picture_decode(const uint8_t *data, uint32_t size, uint32_t pixel_limit,
                        picture_t *picture);
+/* The same for a picture to be shown at width x height or smaller: a JPEG at least 8 times as
+   large on each side comes at 1/8 of its sides, from the means of its blocks, with a fraction of
+   the memory (thumbnails); other pictures come whole. */
+int32_t picture_decode_small(const uint8_t *data, uint32_t size, uint32_t pixel_limit,
+                             uint32_t width, uint32_t height, picture_t *picture);
 void picture_free(picture_t *picture);
 /* A copy of a picture at another size in new memory: smaller ones average the pixels they cover,
    larger ones mix the nearest two in each direction. 0 or a PICTURE_* error. */

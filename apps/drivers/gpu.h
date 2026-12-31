@@ -304,12 +304,14 @@ typedef struct
     uint32_t clock_khz;
     uint32_t source_width, source_height;
     uint32_t lvds_channels; /* LVDS: 1 or 2, 0 decides by the clock */
+    bool pipe_a;            /* on pipe A instead of B (the panel back on A, after a monitor) */
 } gpu_output_t;
 
 /* What gpu_output_enable changes that disabling gives back */
 typedef struct
 {
     bool on;
+    bool pipe_a; /* the output's pipe */
     uint32_t port;
     uint32_t wm_lp[4];  /* WM1_LP, WM2_LP, WM3_LP, WM1S_LP */
     uint32_t dref;      /* PCH_DREF_CONTROL before */
@@ -371,6 +373,8 @@ uint32_t gpu_output_check(const gpu_output_t *output, uint32_t link_khz, gpu_dpl
    desktop on it: igd_mirror); on a failure everything started is stopped again */
 uint32_t gpu_output_enable(const gpu_ops_t *ops, const gpu_output_t *output, gpu_output_state_t *state);
 void gpu_output_disable(const gpu_ops_t *ops, gpu_output_state_t *state);
+/* The firmware's monitor on pipe A as an output to start again (false when it is not one) */
+bool gpu_output_of_pipe_a(const gpu_ops_t *ops, uint32_t port, gpu_output_t *out);
 /* The panel's power (LVDS) through the panel power sequencer: off while only the external
    display shows the desktop */
 bool gpu_panel_power(const gpu_ops_t *ops, bool on);

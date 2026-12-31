@@ -21,6 +21,7 @@ typedef struct
 
 picture_of_t paint_picture;
 picture_of_t paint_background;
+picture_of_t paint_mask;
 const picture_t *(*paint_frame)(const node_t *iframe);
 const picture_t *(*paint_video)(const node_t *video);
 void (*paint_video_draw)(const canvas_t *canvas, const picture_t *picture, const int32_t clip[4], int32_t x,
@@ -1826,6 +1827,9 @@ static void paint_alone(box_t *b, area_t clip, unsigned depth)
         paint_masked(b, clip, depth);
         return;
     }
+    /* Inline boxes are not masked: one with a mask picture (an icon) is not drawn at all */
+    if (b->type == BOX_INLINE && b->style->mask_image)
+        return;
     /* A relative or absolute box with z-index auto and nothing else that stacks is no stacking
        context: what is raised inside it is ordered with the boxes around it */
     const style_t *s = b->style;
@@ -2253,6 +2257,73 @@ static void paint_transformed(box_t *b, const affine_t *m, area_t clip, unsigned
 /* mask-image of gradients: the box is painted over black and over white for its alpha, the
    mask in black over white for what it lets through. Each layer is the size of the border box,
    repeated; they add up. */
+/* The picture of mask-image over the mask (0 lets the box through, 255 hides it): its alpha
+   lets through, at mask-size, mask-position and mask-repeat in the border box */
+static void mask_picture(const box_t *b, const area_t *target, uint32_t *mask, int32_t w)
+{
+    const style_t *s = b->style;
+    const picture_t *own = b->node && paint_mask ? paint_mask(b->node, 0, 0) : 0;
+    if (!own || !own->width || !own->height || b->w <= 0 || b->h <= 0)
+        return;
+    int32_t aw = b->w, ah = b->h, nw = (int32_t)own->width, nh = (int32_t)own->height;
+    int32_t tw = nw, th = nh;
+    if (s->mask_size_kind == BACKGROUND_SIZE_COVER || s->mask_size_kind == BACKGROUND_SIZE_CONTAIN)
+    {
+        bool by_width = ((int64_t)aw * nh >= (int64_t)ah * nw) == (s->mask_size_kind == BACKGROUND_SIZE_COVER);
+        tw = by_width ? aw : scale_side(nw, ah, nh);
+        th = by_width ? scale_side(nh, aw, nw) : ah;
+    }
+    else if (s->mask_size_kind == BACKGROUND_SIZE_LENGTH)
+    {
+        bool w_auto = s->mask_size[0].kind == LENGTH_AUTO, h_auto = s->mask_size[1].kind == LENGTH_AUTO;
+        if (!w_auto)
+            tw = length_of(&s->mask_size[0], aw);
+        if (!h_auto)
+            th = length_of(&s->mask_size[1], ah);
+        if (w_auto && !h_auto)
+            tw = scale_side(nw, th, nh);
+        else if (h_auto && !w_auto)
+            th = scale_side(nh, tw, nw);
+    }
+    if (tw <= 0 || th <= 0)
+        return;
+    const picture_t *shown = paint_mask(b->node, tw, th);
+    if (!shown || !shown->width || !shown->height)
+        return;
+    int32_t tx = b->x + length_of(&s->mask_position[0], aw - tw),
+            ty = b->y + length_of(&s->mask_position[1], ah - th);
+    int32_t x0 = tx, x1 = tx + tw, y0 = ty, y1 = ty + th;
+    if (s->mask_repeat & REPEAT_X)
+    {
+        x0 -= (x0 - target->x0 + tw - 1) / tw * tw;
+        x1 = target->x1;
+    }
+    if (s->mask_repeat & REPEAT_Y)
+    {
+        y0 -= (y0 - target->y0 + th - 1) / th * th;
+        y1 = target->y1;
+    }
+    unsigned tiles = 0;
+    for (int32_t y = y0; y < y1 && y < target->y1; y += th)
+        for (int32_t x = x0; x < x1 && x < target->x1 && tiles < 4096; x += tw, ++tiles)
+        {
+            int32_t left = larger(x, target->x0), right = x + tw < target->x1 ? x + tw : target->x1;
+            int32_t top = larger(y, target->y0), bottom = y + th < target->y1 ? y + th : target->y1;
+            for (int32_t py = top; py < bottom; ++py)
+            {
+                const uint32_t *source = shown->pixels + (uint32_t)((py - y) * (int32_t)shown->height / th) * shown->width;
+                uint32_t *row = mask + (py - target->y0) * w;
+                for (int32_t px = left; px < right; ++px)
+                {
+                    uint32_t a = source[(px - x) * (int32_t)shown->width / tw] >> 24;
+                    uint32_t *m = &row[px - target->x0];
+                    uint32_t g = (*m & 255u) * (255u - a) / 255u;
+                    *m = g * 0x010101u;
+                }
+            }
+        }
+}
+
 static void paint_masked(box_t *b, area_t clip, unsigned depth)
 {
     area_t target = meet(clip, extent_of(b));
@@ -2303,7 +2374,12 @@ static void paint_masked(box_t *b, area_t clip, unsigned depth)
     {
         layer_t layer = b->style->masks[i];
         if (layer.kind == LAYER_URL)
+        {
+            /* The first picture; until it comes nothing of the box shows */
+            if (layer.url == b->style->mask_image)
+                mask_picture(b, &target, mask, w);
             continue;
+        }
         for (unsigned k = 0; k < layer.stop_count; ++k)
             layer.stops[k].color &= 0xFF000000u; /* only the alpha counts */
         int32_t x0 = b->x, y0 = b->y;

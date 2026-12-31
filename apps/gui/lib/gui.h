@@ -1026,6 +1026,9 @@ const char *file_kind_text(int kind);
 /* Icons of the text files in /GUI/Icons: found gets each one with its colors and rows. */
 #define GUI_ICONS_FOLDER "/GUI/Icons/"
 #define GUI_DEFAULT_ICONS "Color" /* the colour icons of icons/ (tools/make_sic.py) */
+/* The wallpaper and theme of a desktop nobody chose a look for: what the welcome offers first */
+#define GUI_DEFAULT_WALLPAPER "/Pictures/Wallpapers/Silk.jpg"
+#define GUI_DEFAULT_THEME "Light"
 #define GUI_ICON_LIMIT 32
 typedef struct
 {
@@ -1136,6 +1139,9 @@ void image_scale_part(const gui_image_t *image, const rect_t *part, uint32_t *ta
                       int stride);
 /* A small copy of a BMP file for previews. The file is read a row at a time, so big pictures
    need no memory; false when it is not a picture that can be shown. */
+/* image_load for a picture shown at width x height or smaller: JPEG files at least 8 times as large
+   come at 1/8 of their sides, with a fraction of the memory */
+const char *image_load_small(const char *path, int width, int height, gui_image_t *image);
 bool image_thumbnail(const char *path, uint32_t *target, int width, int height, int stride);
 
 /* Lines of items in a drag or clipboard payload. */

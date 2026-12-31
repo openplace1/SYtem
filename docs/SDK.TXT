@@ -510,6 +510,11 @@ the whole desktop with each screen's place in it:
     if (app_api->version >= 20)
         app_api->gui_screens(&screens); /* width, height, count, screens[GUI_SCREENS_LIMIT] */
 
+Giving heap pages back (API version 21): app_api->discard(address, size)
+returns the whole pages inside the range, which must lie in the heap (brk),
+to the system; the heap still covers them and a touch brings a zeroed page.
+heap_give_back in apps/lib/heap.c uses it for free blocks of 64 KiB and more.
+
 A notification (any GUI program, apps/gui/lib/gui.h): gui_notify(title, text,
 path) shows it at the corner of the screen and keeps it in the list of
 notices; a click on it opens path (gui_open_path) when it is not 0.
@@ -865,8 +870,9 @@ local network, reached without a router; others get no answer at all. An
 accepted socket counts towards the 8 connections of a program.
 
 ELF programs may use apps/lib/heap.c (heap_alloc, heap_resize, heap_free and
-heap_shrink, which gives back the end of a block and leaves it in place, on
-top of brk; the heap does not grow into the last 4 MiB of free memory of the
+heap_shrink, which gives back the end of a block and leaves it in place, and
+heap_give_back, which returns the memory of big free blocks to the system for
+a moment of change such as a browser leaving a page, on top of brk; the heap does not grow into the last 4 MiB of free memory of the
 system, so allocations fail and return 0 before the kernel would have to stop
 the program for touching a page it cannot get), apps/lib/inflate.c (DEFLATE, gzip, zlib) and apps/net/http.c,
 which gets a whole HTTP answer with redirects, chunked transfers and gzip:

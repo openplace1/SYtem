@@ -339,6 +339,32 @@ static void wait_ms(const gpu_ops_t *ops, uint32_t ms)
     }
 }
 
+/* Pipe A's register of one named here for pipe B: the CPU's pipe, FDI and the PCH's
+   transcoder lie 0x1000 lower, the panel fitter 0x800; the PCH's DPLL, its dividers and FDI's
+   clock pointer sit side by side */
+static uint32_t on_pipe(uint32_t reg, bool a)
+{
+    if (!a)
+        return reg;
+    switch (reg)
+    {
+    case FDI_RXB_CHICKEN:
+    case PCH_DPLL_B:
+        return reg - 4u;
+    case PCH_FPB0:
+    case PCH_FPB1:
+        return reg - 8u;
+    case WM0_PIPEB:
+        return WM0_PIPEA;
+    case PFB_CTL_1:
+    case PFB_WIN_POS:
+    case PFB_WIN_SZ:
+        return reg - 0x800u;
+    default:
+        return reg - 0x1000u;
+    }
+}
+
 static void change(const gpu_ops_t *ops, uint32_t reg, uint32_t clear, uint32_t set)
 {
     ops->write(reg, (ops->read(reg) & ~clear) | set);
@@ -367,27 +393,31 @@ static void write_timings(const gpu_ops_t *ops, uint32_t base, const gpu_mode_t 
     ops->write(base + 0x14u, (vsync - 1u) | (vsync + m->vsync_width - 1u) << 16);
 }
 
-/* Stops what runs on pipe B, from the registers (the firmware's clone of the panel as well as
-   ours): the ports on it, the pipe, the panel fitter, FDI, the transcoder, the DPLL and FDI's
-   PLLs, in Linux's order for Ironlake */
-static void stop_pipe_b(const gpu_ops_t *ops)
+/* Stops what runs on a pipe (B, or A with a), from the registers (the firmware's clone of the
+   panel as well as ours): the ports on it, the pipe, the panel fitter, FDI, the transcoder,
+   the DPLL and FDI's PLLs, in Linux's order for Ironlake */
+static void stop_pipe(const gpu_ops_t *ops, bool a)
 {
-    /* the panel on pipe B: backlight and power off first, then its port */
+#define R(reg) on_pipe(reg, a)
+    uint32_t on_b = a ? 0u : LVDS_PIPE_B; /* the pipe-select bit of every port (bit 30) */
+    /* the panel on the pipe: backlight and power off first, then its port */
     uint32_t lvds = ops->read(PCH_LVDS);
-    if ((lvds & LVDS_PORT_EN) && (lvds & LVDS_PIPE_B))
+    if ((lvds & LVDS_PORT_EN) && (lvds & LVDS_PIPE_B) == on_b)
     {
         (void)gpu_panel_power(ops, false);
         ops->write(PCH_LVDS, lvds & ~LVDS_PORT_EN);
     }
     uint32_t adpa = ops->read(PCH_ADPA);
-    if ((adpa & ADPA_DAC_ENABLE) && (adpa & ADPA_PIPE_B))
+    if ((adpa & ADPA_DAC_ENABLE) && (adpa & ADPA_PIPE_B) == on_b)
         ops->write(PCH_ADPA, (adpa & ~ADPA_DAC_ENABLE) | ADPA_HSYNC_OFF | ADPA_VSYNC_OFF);
     for (uint32_t port = GPU_PORT_HDMIB; port <= GPU_PORT_HDMID; ++port)
     {
         uint32_t reg = gpu_port_register(port), value = ops->read(reg);
-        if ((value & HDMI_ENABLE) && (value & HDMI_PIPE_B))
+        if ((value & HDMI_ENABLE) && (value & HDMI_PIPE_B) == on_b)
         {
             ops->write(reg, value & ~HDMI_ENABLE);
+            if (a)
+                continue;
             /* Ironlake's PCH: a port left on transcoder B blocks transcoder A's DP port;
                Linux moves it back to A, enabling and disabling it there */
             value = (value & ~(HDMI_ENABLE | HDMI_PIPE_B)) | HDMI_ENABLE;
@@ -396,35 +426,36 @@ static void stop_pipe_b(const gpu_ops_t *ops)
             ops->write(reg, value & ~HDMI_ENABLE);
         }
     }
-    if (ops->read(PIPEBCONF) & PIPE_ENABLE)
+    if (ops->read(R(PIPEBCONF)) & PIPE_ENABLE)
     {
-        change(ops, PIPEBCONF, PIPE_ENABLE, 0);
-        (void)wait_bits(ops, PIPEBCONF, PIPE_STATE, false, GPU_PIPE_WAIT_MS);
+        change(ops, R(PIPEBCONF), PIPE_ENABLE, 0);
+        (void)wait_bits(ops, R(PIPEBCONF), PIPE_STATE, false, GPU_PIPE_WAIT_MS);
     }
-    ops->write(PFB_CTL_1, 0);
-    ops->write(PFB_WIN_POS, 0);
-    ops->write(PFB_WIN_SZ, 0);
+    ops->write(R(PFB_CTL_1), 0);
+    ops->write(R(PFB_WIN_POS), 0);
+    ops->write(R(PFB_WIN_SZ), 0);
     /* FDI off, left at training pattern 1 */
-    change(ops, FDI_TXB_CTL, FDI_TX_ENABLE, 0);
-    change(ops, FDI_RXB_CTL, FDI_RX_ENABLE | FDI_RX_BPC_MASK, 0);
+    change(ops, R(FDI_TXB_CTL), FDI_TX_ENABLE, 0);
+    change(ops, R(FDI_RXB_CTL), FDI_RX_ENABLE | FDI_RX_BPC_MASK, 0);
     ops->pause();
-    ops->write(FDI_RXB_CHICKEN, FDI_CHICKEN_OVR);
-    change(ops, FDI_TXB_CTL, FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_1);
-    change(ops, FDI_RXB_CTL, FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_1);
+    ops->write(R(FDI_RXB_CHICKEN), FDI_CHICKEN_OVR);
+    change(ops, R(FDI_TXB_CTL), FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_1);
+    change(ops, R(FDI_RXB_CTL), FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_1);
     ops->pause();
-    if (ops->read(TRANSBCONF) & TRANS_ENABLE)
+    if (ops->read(R(TRANSBCONF)) & TRANS_ENABLE)
     {
-        change(ops, TRANSBCONF, TRANS_ENABLE, 0);
-        (void)wait_bits(ops, TRANSBCONF, TRANS_STATE, false, GPU_PIPE_WAIT_MS);
+        change(ops, R(TRANSBCONF), TRANS_ENABLE, 0);
+        (void)wait_bits(ops, R(TRANSBCONF), TRANS_STATE, false, GPU_PIPE_WAIT_MS);
     }
-    ops->write(PCH_DPLL_B, 0);
+    ops->write(R(PCH_DPLL_B), 0);
     ops->pause();
     /* FDI's PLLs: PCDclk back to the raw clock, TX PLL off, RX PLL off */
-    change(ops, FDI_RXB_CTL, FDI_RX_PCDCLK, 0);
-    change(ops, FDI_TXB_CTL, FDI_TX_PLL_ENABLE, 0);
+    change(ops, R(FDI_RXB_CTL), FDI_RX_PCDCLK, 0);
+    change(ops, R(FDI_TXB_CTL), FDI_TX_PLL_ENABLE, 0);
     ops->pause();
-    change(ops, FDI_RXB_CTL, FDI_RX_PLL_ENABLE, 0);
+    change(ops, R(FDI_RXB_CTL), FDI_RX_PLL_ENABLE, 0);
     ops->pause();
+#undef R
 }
 
 static uint32_t fail(const gpu_ops_t *ops, gpu_output_state_t *state, uint32_t error)
@@ -432,8 +463,8 @@ static uint32_t fail(const gpu_ops_t *ops, gpu_output_state_t *state, uint32_t e
     static const uint32_t seen[8] = {PIPEBCONF, PIPEBSTAT,  FDI_TXB_CTL, FDI_RXB_CTL,
                                      FDI_RXB_IIR, PCH_DPLL_B, TRANSBCONF, PIPEBFRMCOUNT};
     for (unsigned i = 0; i < 8; ++i)
-        state->seen[i] = ops->read(seen[i]);
-    stop_pipe_b(ops);
+        state->seen[i] = ops->read(on_pipe(seen[i], state->pipe_a));
+    stop_pipe(ops, state->pipe_a);
     for (unsigned i = 0; i < 4; ++i)
         ops->write(i < 3 ? WM1_LP + 4u * i : WM1S_LP, state->wm_lp[i]);
     state->on = false;
@@ -443,24 +474,25 @@ static uint32_t fail(const gpu_ops_t *ops, gpu_output_state_t *state, uint32_t e
 
 /* FDI's training on Ironlake: pattern 1 until the receiver has bit lock, pattern 2 until it has
    symbol lock (each latched in FDI_RX_IIR and cleared by writing it back) */
-static uint32_t train_fdi(const gpu_ops_t *ops, const gpu_fdi_t *fdi)
+static uint32_t train_fdi(const gpu_ops_t *ops, const gpu_fdi_t *fdi, bool a)
 {
-    ops->write(FDI_RXB_TUSIZE1, ops->read(PIPEB_DATA_M1) & TU_SIZE_MASK);
-    change(ops, FDI_RXB_IMR, FDI_RX_BIT_LOCK | FDI_RX_SYMBOL_LOCK, 0);
+#define R(reg) on_pipe(reg, a)
+    ops->write(R(FDI_RXB_TUSIZE1), ops->read(R(PIPEB_DATA_M1)) & TU_SIZE_MASK);
+    change(ops, R(FDI_RXB_IMR), FDI_RX_BIT_LOCK | FDI_RX_SYMBOL_LOCK, 0);
     ops->pause();
-    change(ops, FDI_TXB_CTL, FDI_WIDTH_MASK | FDI_TRAIN_MASK, FDI_WIDTH(fdi->lanes) | FDI_TRAIN_PATTERN_1 | FDI_TX_ENABLE);
-    change(ops, FDI_RXB_CTL, FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_1 | FDI_RX_ENABLE);
+    change(ops, R(FDI_TXB_CTL), FDI_WIDTH_MASK | FDI_TRAIN_MASK, FDI_WIDTH(fdi->lanes) | FDI_TRAIN_PATTERN_1 | FDI_TX_ENABLE);
+    change(ops, R(FDI_RXB_CTL), FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_1 | FDI_RX_ENABLE);
     ops->pause();
     /* Ironlake: the clock pointer after FDI is on */
-    ops->write(FDI_RXB_CHICKEN, FDI_CHICKEN_OVR);
-    ops->write(FDI_RXB_CHICKEN, FDI_CHICKEN_OVR | FDI_CHICKEN_EN);
+    ops->write(R(FDI_RXB_CHICKEN), FDI_CHICKEN_OVR);
+    ops->write(R(FDI_RXB_CHICKEN), FDI_CHICKEN_OVR | FDI_CHICKEN_EN);
     bool locked = false;
     for (uint32_t i = 0; i < GPU_FDI_TRIES && !locked; ++i)
     {
-        uint32_t iir = ops->read(FDI_RXB_IIR);
+        uint32_t iir = ops->read(R(FDI_RXB_IIR));
         if (iir & FDI_RX_BIT_LOCK)
         {
-            ops->write(FDI_RXB_IIR, iir | FDI_RX_BIT_LOCK);
+            ops->write(R(FDI_RXB_IIR), iir | FDI_RX_BIT_LOCK);
             locked = true;
         }
         else
@@ -468,20 +500,21 @@ static uint32_t train_fdi(const gpu_ops_t *ops, const gpu_fdi_t *fdi)
     }
     if (!locked)
         return GPU_OUTPUT_TRAIN1;
-    change(ops, FDI_TXB_CTL, FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_2);
-    change(ops, FDI_RXB_CTL, FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_2);
+    change(ops, R(FDI_TXB_CTL), FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_2);
+    change(ops, R(FDI_RXB_CTL), FDI_TRAIN_MASK, FDI_TRAIN_PATTERN_2);
     ops->pause();
     for (uint32_t i = 0; i < GPU_FDI_TRIES; ++i)
     {
-        uint32_t iir = ops->read(FDI_RXB_IIR);
+        uint32_t iir = ops->read(R(FDI_RXB_IIR));
         if (iir & FDI_RX_SYMBOL_LOCK)
         {
-            ops->write(FDI_RXB_IIR, iir | FDI_RX_SYMBOL_LOCK);
+            ops->write(R(FDI_RXB_IIR), iir | FDI_RX_SYMBOL_LOCK);
             return GPU_OUTPUT_OK;
         }
         ops->pause();
     }
     return GPU_OUTPUT_TRAIN2;
+#undef R
 }
 
 static uint32_t enable(const gpu_ops_t *ops, const gpu_output_t *output, gpu_output_state_t *state);
@@ -496,8 +529,12 @@ uint32_t gpu_output_enable(const gpu_ops_t *ops, const gpu_output_t *output, gpu
 
 static uint32_t enable(const gpu_ops_t *ops, const gpu_output_t *output, gpu_output_state_t *state)
 {
+    bool a = output->pipe_a;
+#define R(reg) on_pipe(reg, a)
+    uint32_t on_b = a ? 0u : HDMI_PIPE_B; /* the pipe-select bit of every port (bit 30) */
     *state = (gpu_output_state_t){0};
     state->port = output->port;
+    state->pipe_a = a;
     for (unsigned i = 0; i < 4; ++i)
         state->wm_lp[i] = ops->read(i < 3 ? WM1_LP + 4u * i : WM1S_LP);
     uint32_t error = gpu_output_check(output, gpu_fdi_link_khz(ops), &state->dpll, &state->fdi);
@@ -507,33 +544,33 @@ static uint32_t enable(const gpu_ops_t *ops, const gpu_output_t *output, gpu_out
         return error;
     }
     uint32_t port_reg = gpu_port_register(output->port);
-    /* a port of the panel's pipe (A) is not taken away from it */
+    /* a port of the other pipe (the panel's, A, for pipe B) is not taken away from it */
     uint32_t port_now = ops->read(port_reg);
-    bool port_on_a = output->port == GPU_PORT_VGA    ? (port_now & ADPA_DAC_ENABLE) && !(port_now & ADPA_PIPE_B)
-                     : output->port == GPU_PORT_LVDS ? (port_now & LVDS_PORT_EN) && !(port_now & LVDS_PIPE_B)
-                                                     : (port_now & HDMI_ENABLE) && !(port_now & HDMI_PIPE_B);
-    if (port_on_a)
+    bool port_on_other = output->port == GPU_PORT_VGA    ? (port_now & ADPA_DAC_ENABLE) && (port_now & ADPA_PIPE_B) != on_b
+                         : output->port == GPU_PORT_LVDS ? (port_now & LVDS_PORT_EN) && (port_now & LVDS_PIPE_B) != on_b
+                                                         : (port_now & HDMI_ENABLE) && (port_now & HDMI_PIPE_B) != on_b;
+    if (port_on_other)
     {
         state->failed_at = GPU_OUTPUT_BUSY;
         return GPU_OUTPUT_BUSY;
     }
-    /* whatever the firmware left on pipe B (a clone of the panel) goes first */
-    stop_pipe_b(ops);
+    /* whatever the firmware left on the pipe (a clone of the panel on B) goes first */
+    stop_pipe(ops, a);
     const gpu_mode_t *m = &output->mode;
     gpu_fit(output->source_width, output->source_height, m->width, m->height, &state->window);
 
-    /* the PCH's non-spread reference clock feeds DPLL B */
+    /* the PCH's non-spread reference clock feeds the DPLL */
     state->dref = ops->read(PCH_DREF_CONTROL);
     if ((state->dref & DREF_NONSPREAD_MASK) == 0)
     {
         ops->write(PCH_DREF_CONTROL, state->dref | DREF_NONSPREAD_ENABLE);
         ops->pause();
     }
-    /* DPLL B first: the pipe runs on its clock (Linux of Ironlake's time started it in the
+    /* the DPLL first: the pipe runs on its clock (Linux of Ironlake's time started it in the
        mode set, before the pipe; it may start any time before the transcoder). A pipe
        without a clock does not start, and reading its registers then stalls. */
-    ops->write(PCH_FPB0, gpu_dpll_fp(&state->dpll));
-    ops->write(PCH_FPB1, gpu_dpll_fp(&state->dpll));
+    ops->write(R(PCH_FPB0), gpu_dpll_fp(&state->dpll));
+    ops->write(R(PCH_FPB1), gpu_dpll_fp(&state->dpll));
     /* the panel's pins are on before its DPLL (Intel's and Linux's exception to "the port
        last"): the firmware's channel and color-depth bits are kept */
     bool lvds = output->port == GPU_PORT_LVDS;
@@ -547,73 +584,73 @@ static uint32_t enable(const gpu_ops_t *ops, const gpu_output_t *output, gpu_out
             lvds_value |= LVDS_HSYNC_LOW;
         if (!(sync_bits(&output->mode) & SYNC_VSYNC_HIGH))
             lvds_value |= LVDS_VSYNC_LOW;
-        lvds_value |= LVDS_PIPE_B | LVDS_PORT_EN;
+        lvds_value |= on_b | LVDS_PORT_EN;
         ops->write(PCH_LVDS, lvds_value);
         ops->pause();
     }
     uint32_t dpll = lvds ? gpu_dpll_control_lvds(&state->dpll) : gpu_dpll_control(&state->dpll, is_hdmi(output->port));
-    ops->write(PCH_DPLL_B, dpll);
+    ops->write(R(PCH_DPLL_B), dpll);
     ops->pause();
-    ops->write(PCH_DPLL_B, dpll); /* again once the clock is stable, as Linux does */
+    ops->write(R(PCH_DPLL_B), dpll); /* again once the clock is stable, as Linux does */
     ops->pause();
-    /* the port, still off, on pipe B (Linux's pre_enable of HDMI) */
+    /* the port, still off, on the pipe (Linux's pre_enable of HDMI) */
     uint32_t sync = sync_bits(m);
-    uint32_t hdmi = HDMI_ENCODING_TMDS | sync | HDMI_PIPE_B; /* DVI signalling, 8 bits a color */
+    uint32_t hdmi = HDMI_ENCODING_TMDS | sync | on_b; /* DVI signalling, 8 bits a color */
     if (is_hdmi(output->port))
         ops->write(port_reg, hdmi);
     /* the CPU side: timings, the desktop's size, FDI's M/N */
-    write_timings(ops, HTOTAL_B, m);
-    ops->write(VSYNCSHIFT_B, 0);
-    ops->write(PIPEBSRC, (output->source_width - 1u) << 16 | (output->source_height - 1u));
-    ops->write(PIPEB_DATA_M1, TU_SIZE_64 | state->fdi.data_m);
-    ops->write(PIPEB_DATA_N1, state->fdi.data_n);
-    ops->write(PIPEB_LINK_M1, state->fdi.link_m);
-    ops->write(PIPEB_LINK_N1, state->fdi.link_n);
+    write_timings(ops, R(HTOTAL_B), m);
+    ops->write(R(VSYNCSHIFT_B), 0);
+    ops->write(R(PIPEBSRC), (output->source_width - 1u) << 16 | (output->source_height - 1u));
+    ops->write(R(PIPEB_DATA_M1), TU_SIZE_64 | state->fdi.data_m);
+    ops->write(R(PIPEB_DATA_N1), state->fdi.data_n);
+    ops->write(R(PIPEB_LINK_M1), state->fdi.link_m);
+    ops->write(R(PIPEB_LINK_N1), state->fdi.link_n);
     /* FDI's PLLs, before the pipe: RX PLL (lanes, 8 bits a color), PCDclk, TX PLL */
-    change(ops, FDI_RXB_CTL, FDI_WIDTH_MASK | FDI_RX_BPC_MASK, FDI_WIDTH(state->fdi.lanes) | FDI_RX_PLL_ENABLE);
+    change(ops, R(FDI_RXB_CTL), FDI_WIDTH_MASK | FDI_RX_BPC_MASK, FDI_WIDTH(state->fdi.lanes) | FDI_RX_PLL_ENABLE);
     ops->pause();
-    change(ops, FDI_RXB_CTL, 0, FDI_RX_PCDCLK);
+    change(ops, R(FDI_RXB_CTL), 0, FDI_RX_PCDCLK);
     ops->pause();
-    if (!(ops->read(FDI_TXB_CTL) & FDI_TX_PLL_ENABLE))
+    if (!(ops->read(R(FDI_TXB_CTL)) & FDI_TX_PLL_ENABLE))
     {
-        change(ops, FDI_TXB_CTL, 0, FDI_TX_PLL_ENABLE);
+        change(ops, R(FDI_TXB_CTL), 0, FDI_TX_PLL_ENABLE);
         ops->pause();
     }
     /* the panel fitter scales the desktop into the window (unless they are of one size) */
     if (m->width != output->source_width || m->height != output->source_height)
     {
-        ops->write(PFB_CTL_1, PF_ENABLE | PF_FILTER_MED_3X3);
-        ops->write(PFB_WIN_POS, state->window.x << 16 | state->window.y);
-        ops->write(PFB_WIN_SZ, state->window.width << 16 | state->window.height);
+        ops->write(R(PFB_CTL_1), PF_ENABLE | PF_FILTER_MED_3X3);
+        ops->write(R(PFB_WIN_POS), state->window.x << 16 | state->window.y);
+        ops->write(R(PFB_WIN_SZ), state->window.width << 16 | state->window.height);
     }
-    /* watermarks: WM0 for pipe B; the low-power ones off while two pipes run */
+    /* watermarks: WM0 for the pipe; the low-power ones off while two pipes run */
     uint32_t wm = gpu_wm0(output->clock_khz);
-    ops->write(WM0_PIPEB, wm << 16 | 8u);
+    ops->write(R(WM0_PIPEB), wm << 16 | 8u);
     for (unsigned i = 0; i < 4; ++i)
         ops->write(i < 3 ? WM1_LP + 4u * i : WM1S_LP, state->wm_lp[i] & ~WM_LP_ENABLE);
     /* the pipe: 8 bits a color, progressive */
     /* No wait for the pipe's state bit: on Ironlake it comes up only once FDI carries the
        pipe's pixels, so like Linux (intel_enable_transcoder) the training follows at once;
        the frame counter at the end says whether the pipe runs. */
-    ops->write(PIPEBCONF, PIPE_ENABLE);
+    ops->write(R(PIPEBCONF), PIPE_ENABLE);
     ops->pause();
     /* the PCH side */
-    error = train_fdi(ops, &state->fdi);
+    error = train_fdi(ops, &state->fdi, a);
     if (error)
         return fail(ops, state, error);
     for (uint32_t i = 0; i < 6; ++i)
-        ops->write(TRANS_HTOTAL_B + 4u * i, ops->read(HTOTAL_B + 4u * i));
-    ops->write(TRANS_VSYNCSHIFT_B, ops->read(VSYNCSHIFT_B));
+        ops->write(R(TRANS_HTOTAL_B) + 4u * i, ops->read(R(HTOTAL_B) + 4u * i));
+    ops->write(R(TRANS_VSYNCSHIFT_B), ops->read(R(VSYNCSHIFT_B)));
     /* FDI's normal pattern with enhanced framing */
-    change(ops, FDI_TXB_CTL, FDI_TRAIN_MASK, FDI_TRAIN_NONE | FDI_TX_ENHANCE_FRAME);
-    change(ops, FDI_RXB_CTL, FDI_TRAIN_MASK, FDI_TRAIN_NONE | FDI_RX_ENHANCE_FRAME);
+    change(ops, R(FDI_TXB_CTL), FDI_TRAIN_MASK, FDI_TRAIN_NONE | FDI_TX_ENHANCE_FRAME);
+    change(ops, R(FDI_RXB_CTL), FDI_TRAIN_MASK, FDI_TRAIN_NONE | FDI_RX_ENHANCE_FRAME);
     ops->pause();
-    change(ops, TRANSBCONF, TRANS_START_DELAY_MASK | TRANS_BPC_MASK | TRANS_INTERLACE_MASK, TRANS_ENABLE);
-    if (!wait_bits(ops, TRANSBCONF, TRANS_STATE, true, GPU_PIPE_WAIT_MS))
+    change(ops, R(TRANSBCONF), TRANS_START_DELAY_MASK | TRANS_BPC_MASK | TRANS_INTERLACE_MASK, TRANS_ENABLE);
+    if (!wait_bits(ops, R(TRANSBCONF), TRANS_STATE, true, GPU_PIPE_WAIT_MS))
         return fail(ops, state, GPU_OUTPUT_TRANSCODER);
     /* the port */
     if (output->port == GPU_PORT_VGA)
-        ops->write(PCH_ADPA, (port_now & ADPA_HOTPLUG_KEEP) | sync | ADPA_PIPE_B | ADPA_DAC_ENABLE);
+        ops->write(PCH_ADPA, (port_now & ADPA_HOTPLUG_KEEP) | sync | on_b | ADPA_DAC_ENABLE);
     else if (lvds)
         ops->write(PCH_LVDS, lvds_value);
     else
@@ -624,30 +661,74 @@ static uint32_t enable(const gpu_ops_t *ops, const gpu_output_t *output, gpu_out
     }
     /* two frames, then the pipe must be counting */
     wait_ms(ops, 40);
-    uint32_t frame = ops->read(PIPEBFRMCOUNT);
-    if (!wait_bits_changed(ops, PIPEBFRMCOUNT, frame, GPU_PIPE_WAIT_MS))
+    uint32_t frame = ops->read(R(PIPEBFRMCOUNT));
+    if (!wait_bits_changed(ops, R(PIPEBFRMCOUNT), frame, GPU_PIPE_WAIT_MS))
         return fail(ops, state, GPU_OUTPUT_FRAMES);
     if (lvds)
     {
-        /* the panel's power through its sequencer, then the backlight's PWM on pipe B (both
-           sides; the duty is the driver's level) */
+        /* the panel's power through its sequencer, then the backlight's PWM on the pipe (both
+           sides; the duty is the driver's level). Pipe B keeps a PWM that already runs, as it
+           did when that was tried on the laptop; pipe A takes it over from B. */
         if (!gpu_panel_power(ops, true))
             return fail(ops, state, GPU_OUTPUT_PANEL);
-        uint32_t cpu = ops->read(BLC_PWM_CPU_CTL2);
-        if (!(cpu & BLM_PWM_ENABLE))
+        uint32_t cpu = ops->read(BLC_PWM_CPU_CTL2), select = a ? 0u : BLM_PIPE_B;
+        if (!(cpu & BLM_PWM_ENABLE) || (a && (cpu & BLM_PIPE_B)))
         {
-            ops->write(BLC_PWM_CPU_CTL2, cpu | BLM_PIPE_B);
-            ops->write(BLC_PWM_CPU_CTL2, cpu | BLM_PIPE_B | BLM_PWM_ENABLE);
+            cpu &= ~(BLM_PWM_ENABLE | BLM_PIPE_B);
+            ops->write(BLC_PWM_CPU_CTL2, cpu | select);
+            ops->write(BLC_PWM_CPU_CTL2, cpu | select | BLM_PWM_ENABLE);
         }
         change(ops, BLC_PWM_PCH_CTL1, BLM_PCH_OVERRIDE, BLM_PWM_ENABLE);
     }
     state->on = true;
     return GPU_OUTPUT_OK;
+#undef R
+}
+
+/* The firmware's output on pipe A (a monitor on port) from its registers: the timings, the sync
+   polarities of the port and the clock of PCH DPLL A, so that it can be started again as it was */
+bool gpu_output_of_pipe_a(const gpu_ops_t *ops, uint32_t port, gpu_output_t *out)
+{
+    *out = (gpu_output_t){0};
+    uint32_t dpll = ops->read(on_pipe(PCH_DPLL_B, true)), fp = ops->read(on_pipe(PCH_FPB0, true));
+    uint32_t p1_bits = dpll >> DPLL_P1_SHIFT & 0xFFu;
+    uint32_t port_reg = gpu_port_register(port);
+    if (!(dpll & DPLL_VCO_ENABLE) || !p1_bits || !port_reg || port == GPU_PORT_LVDS)
+        return false;
+    uint32_t p1 = 1;
+    while (!(p1_bits & 1u))
+    {
+        p1_bits >>= 1;
+        ++p1;
+    }
+    uint32_t p2 = (dpll & DPLL_P2_DIV_5) ? 5u : 10u;
+    uint32_t n = fp >> 16 & 0x3Fu, m1 = fp >> 8 & 0x3Fu, m2 = fp & 0x3Fu;
+    uint64_t vco = (uint64_t)GPU_DPLL_REFCLK_KHZ * (5u * (m1 + 2u) + m2 + 2u) / (n + 2u);
+    out->clock_khz = (uint32_t)(vco / (p1 * p2));
+    uint32_t base = on_pipe(HTOTAL_B, true);
+    uint32_t h = ops->read(base), hs = ops->read(base + 0x08u), v = ops->read(base + 0x0Cu), vs = ops->read(base + 0x14u);
+    uint32_t width = (h & 0xFFFu) + 1u, htotal = (h >> 16 & 0x1FFFu) + 1u;
+    uint32_t height = (v & 0xFFFu) + 1u, vtotal = (v >> 16 & 0x1FFFu) + 1u;
+    uint32_t hstart = (hs & 0x1FFFu) + 1u, hend = (hs >> 16 & 0x1FFFu) + 1u;
+    uint32_t vstart = (vs & 0x1FFFu) + 1u, vend = (vs >> 16 & 0x1FFFu) + 1u;
+    if (htotal <= width || vtotal <= height || hstart < width || hend <= hstart || vstart < height || vend <= vstart)
+        return false;
+    uint32_t sync = ops->read(port_reg);
+    out->port = port;
+    out->mode = (gpu_mode_t){.width = width, .hblank = htotal - width, .height = height, .vblank = vtotal - height,
+                             .hsync_offset = hstart - width, .hsync_width = hend - hstart,
+                             .vsync_offset = vstart - height, .vsync_width = vend - vstart,
+                             .flags = 0x18u | ((sync & SYNC_VSYNC_HIGH) ? 4u : 0u) | ((sync & SYNC_HSYNC_HIGH) ? 2u : 0u)};
+    uint32_t source = ops->read(on_pipe(PIPEBSRC, true));
+    out->source_width = (source >> 16 & 0xFFFu) + 1u;
+    out->source_height = (source & 0xFFFu) + 1u;
+    out->pipe_a = true;
+    return out->clock_khz >= 20000u && width >= 640u && height >= 480u;
 }
 
 void gpu_output_disable(const gpu_ops_t *ops, gpu_output_state_t *state)
 {
-    stop_pipe_b(ops);
+    stop_pipe(ops, state->pipe_a);
     for (unsigned i = 0; i < 4; ++i)
         ops->write(i < 3 ? WM1_LP + 4u * i : WM1S_LP, state->wm_lp[i]);
     state->on = false;

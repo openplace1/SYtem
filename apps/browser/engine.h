@@ -143,6 +143,7 @@ enum
     TAG_SEARCH,
     TAG_SECTION,
     TAG_SELECT,
+    TAG_SLOT,
     TAG_SOURCE,
     TAG_STYLE,
     TAG_SUMMARY,
@@ -183,10 +184,13 @@ typedef struct node
     bool checked;    /* checkbox, radio and option */
     uint8_t
         dynamic; /* bits of states selectors asked about: hover 1, active 2, focus 4, target 8 */
+    uint8_t flags; /* NODE_ bits below */
     uint16_t class_count;
     uint16_t picture;  /* img and input type=image: a number the browser gives, 0 for none */
     uint16_t backdrop; /* the same for the picture of background-image */
+    uint16_t maskdrop; /* and for the picture of mask-image */
     uint16_t picture_told; /* the picture whose load or error the page was told of */
+    uint16_t scope; /* a shadow root: the sheets its tree has (SCOPE_), given before styling */
     uint32_t length;   /* text */
     uint32_t order;    /* in the document */
     uint32_t index;    /* elements: place among the element children of the parent, from 1 */
@@ -211,7 +215,74 @@ typedef struct node
     uint32_t handle; /* the number scripts know it by, 0 before they saw it */
     int32_t scroll_x; /* elements that scroll their content: how far, in page pixels */
     int32_t scroll_y;
+    /* Shadow DOM: a host has its shadow root here, a shadow root (a NODE_FRAGMENT without a
+       parent) its host */
+    struct node *shadow;
+    /* A child of a host: the slot of the shadow tree that shows it, 0 when none does */
+    struct node *slot;
 } node_t;
+
+enum
+{
+    NODE_MANUAL = 1,    /* a shadow root whose slots scripts fill (slotAssignment: "manual") */
+    NODE_UNDEFINED = 2, /* an element with a custom element name not yet defined: :defined */
+    NODE_SLOTS_DIRTY = 4, /* a host whose children may go to other slots now */
+    /* shadow roots: what attachShadow or the template of the parser asked for */
+    NODE_CLOSED = 8,
+    NODE_DELEGATES_FOCUS = 16,
+    NODE_CLONABLE = 32,
+    NODE_SERIALIZABLE = 64,
+};
+/* The sheets of a shadow root's tree: SCOPE_DOCUMENT is the document's, SCOPE_NONE none */
+#define SCOPE_DOCUMENT 0u
+#define SCOPE_NONE 0xFFFFu
+
+/* Shadow trees. The flat tree is what is shown: a host shows its shadow tree, a slot the
+   children of the host assigned to it (or its own children when none are). */
+static inline bool node_is_shadow_root(const node_t *n)
+{
+    return n && n->type == NODE_FRAGMENT && n->shadow;
+}
+/* The parent, or for a shadow root its host: the shadow-including parent */
+static inline node_t *node_host_parent(const node_t *n)
+{
+    return n->parent ? n->parent : node_is_shadow_root(n) ? n->shadow : 0;
+}
+/* An element with a custom element name is undefined until scripts define it */
+void node_mark_custom(node_t *element);
+/* The root of a node's tree: a document, a shadow root, a fragment or a node alone */
+node_t *node_tree_root(const node_t *n);
+/* The root through hosts of shadow roots: a document when the node is in it */
+node_t *node_top(const node_t *n);
+/* The host whose shadow tree holds the node, 0 when none does */
+node_t *node_tree_host(const node_t *n);
+/* The parent in the flat tree; 0 for a child of a host that no slot shows */
+node_t *node_flat_parent(const node_t *n);
+/* The children in the flat tree: node_flat_first(n), then node_flat_next(child, n) */
+node_t *node_flat_first(const node_t *n);
+node_t *node_flat_next(const node_t *child, const node_t *flat_parent);
+/* Assigns the children of a host to the slots of its shadow tree (named slots, or keeps what
+   scripts assigned for a manual root) */
+void node_assign_slots(node_t *host);
+/* A new shadow root for an element, with NODE_ flags of shadow roots; 0 when memory ran out */
+node_t *node_attach_shadow(node_t *host, uint8_t flags);
+/* How many shadow roots were made: scripts skip their work when none were */
+uint32_t node_shadow_count(void);
+/* <template shadowrootmode> under top become the shadow roots of their parents */
+void html_declarative_shadows(node_t *top);
+/* For the html_serialize calls that follow: shadow roots marked serializable (with
+   serializable) and those listed go into the HTML as <template shadowrootmode> */
+void html_serialize_shadows(bool serializable, const node_t *const *roots, uint32_t count);
+/* After a change that may move children of a host to other slots: in its light children, its
+   shadow tree, or a slot or slot attribute. node is the node changed or its parent. */
+void node_slots_changed(const node_t *node);
+/* The next node after n in shadow-including tree order under top (shadow trees after the
+   children of their hosts); 0 at the end */
+node_t *node_walk_next(const node_t *n, const node_t *top);
+/* The same, past what is inside n */
+node_t *node_walk_after(const node_t *n, const node_t *top);
+/* The next node after n in the flat tree under top, entering n's flat children when inside */
+node_t *node_flat_walk(const node_t *n, const node_t *top, bool inside);
 
 /* The document node; html_parse makes it. */
 node_t *html_parse(const char *data, uint32_t size);
@@ -764,7 +835,13 @@ struct style
     const char *background_image; /* the url of the picture layer, if any */
     const char *background_base;  /* the address of the sheet it came from; 0 for the page */
     const layer_t *layers;        /* background-image, the top one first */
-    const layer_t *masks;         /* mask-image: gradients only are drawn */
+    const layer_t *masks;         /* mask-image, the top one first */
+    const char *mask_image;       /* the url of its first picture layer, if any */
+    const char *mask_base;        /* the address of the sheet it came from; 0 for the page */
+    length_t mask_size[2];
+    length_t mask_position[2];
+    uint8_t mask_size_kind;       /* BACKGROUND_SIZE_ */
+    uint8_t mask_repeat;          /* REPEAT_X and REPEAT_Y */
     uint8_t layer_count;
     uint8_t mask_count;
     uint8_t background_size_kind;
@@ -816,6 +893,7 @@ typedef struct
     uint8_t family; /* when the page names none */
     bool author_styles;
     bool scripting; /* scripts run: @media (scripting: enabled), noscript hidden */
+    bool reduced_motion; /* animations of the system are off: prefers-reduced-motion: reduce */
 } css_media_t;
 
 /* Named colors from a file of "name RRGGBB" lines, and font names from "family name" lines,
@@ -826,6 +904,9 @@ void css_begin(const css_media_t *media);
 /* Adds a sheet; @import rules call fetch with their address, which may add the sheet later.
    base is the address of the sheet, which url() values are relative to; 0 for the page. */
 void css_add_sheet(const char *text, uint32_t size, uint8_t origin, const char *base);
+/* The same for the tree of shadow roots whose scope is scope */
+void css_add_scoped_sheet(const char *text, uint32_t size, uint8_t origin, const char *base,
+                          uint16_t scope);
 /* For a layout with the rules made before (css_begin and css_add_sheet in memory that stayed):
    what styling found out about the last document is forgotten. */
 void css_again(void);
@@ -1133,6 +1214,7 @@ typedef const picture_t *(*picture_of_t)(const node_t *node, int32_t width, int3
 extern picture_of_t paint_picture;
 /* The same for background-image. */
 extern picture_of_t paint_background;
+extern picture_of_t paint_mask;
 /* The pixels of the page an iframe shows, drawn as they are; 0 while there are none. */
 extern const picture_t *(*paint_frame)(const node_t *iframe);
 /* The picture a video shows now, and the share of its time played in 1/1000 for its controls;

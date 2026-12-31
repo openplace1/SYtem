@@ -591,3 +591,23 @@ uintptr_t process_brk(uintptr_t end)
     process->heap_end = end;
     return end;
 }
+
+/* The whole pages of the heap inside address..address+size go back to the system; the heap
+   still covers them, so a touch brings a zeroed page again. The heap of a program gives free
+   blocks back this way: a browser that left a big page keeps little of it. */
+int32_t process_discard(uint32_t address, uint32_t size)
+{
+    process_t *process = process_current;
+    if (!process || !process->stack_low || size > 0xFFFFFFFFu - address)
+        return PROCESS_INVALID;
+    uint32_t first = page_up(address), last = (address + size) & ~(PAGE_SIZE - 1);
+    if (first < process->heap_start || last > page_up(process->heap_end))
+        return PROCESS_INVALID;
+    for (uint32_t page = first; page < last; page += PAGE_SIZE)
+        if (vmm_lookup(process->directory, page) & PAGE_PRESENT)
+        {
+            vmm_unmap(process->directory, page);
+            --process->user_pages;
+        }
+    return 0;
+}

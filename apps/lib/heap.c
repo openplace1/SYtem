@@ -240,6 +240,42 @@ void heap_free(void *pointer)
     release(block);
 }
 
+/* Free blocks from this size on give their whole pages back in heap_give_back */
+#define GIVE_BACK_AT (64u * 1024u)
+
+void heap_give_back(void)
+{
+    if (!start)
+        return;
+    /* A free end goes back with brk, all but a piece of GROW_STEP */
+    uint32_t last = *word(end - WORD);
+    if (!(last & USED) && last >= 2u * GROW_STEP)
+    {
+        uint8_t *block = end - last;
+        uint32_t top = (uint32_t)(uintptr_t)(block + GROW_STEP) + WORD;
+        if (app_api->brk(top) == top)
+        {
+            unlink(block);
+            mark(block, GROW_STEP, 0);
+            link(block);
+            end = block + GROW_STEP;
+            *word(end) = USED;
+        }
+    }
+    /* Big free blocks in the middle keep their size words and links, the pages between go
+       back and come as zeros when touched again. An older kernel has no such call. */
+    if (app_api->version < 21 || !app_api->discard)
+        return;
+    for (unsigned class = class_of(GIVE_BACK_AT); class < CLASSES; ++class)
+        for (free_link_t *entry = lists[class]; entry; entry = entry->next)
+        {
+            uint8_t *block = block_of(entry);
+            uint32_t size = size_of(block);
+            if (size >= GIVE_BACK_AT)
+                app_api->discard((uintptr_t)(entry + 1), size - WORD - (uint32_t)sizeof(*entry) - WORD);
+        }
+}
+
 void *heap_resize(void *pointer, uint32_t size)
 {
     if (!pointer)

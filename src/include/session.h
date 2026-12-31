@@ -31,7 +31,12 @@ process_t *session_leader(void);
 void session_redraw(void);
 /* The display has another size now (video_firmware_resize, or GPU.DRV extended the desktop or
    ended it: igd_extended): the compositor opens it again */
-void session_display_changed(void);
+void session_display_changed(bool tell);
+/* GPUDEBUG.CFG's slow steps: a trace of the kernel's work for the compositor after it is told
+   of a new display (session_trace_begin), lines "Trace: what a b c" in the system log */
+void session_trace_begin(void);
+bool session_tracing(void);
+void session_trace(const char *what, uint32_t a, uint32_t b, uint32_t c);
 /* GPU.DRV allowed page flipping: it starts now when the desktop runs (igd_flip_begin) */
 void session_flip_allowed(void);
 void session_process_exit(process_t *process);

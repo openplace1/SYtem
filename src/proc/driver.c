@@ -1591,7 +1591,7 @@ int32_t driver_device(uint32_t request, uint32_t a, uint32_t b, uint32_t result[
     case DRIVER_DEVICE_GPU_RESIZE:
         if (!video_firmware_resize(a >> 16, a & 0xFFFFu, b))
             return PROCESS_INVALID;
-        session_display_changed();
+        session_display_changed(true);
         return 0;
     case DRIVER_DEVICE_GPU_FLIP: /* a: bit 0 page flipping, bit 1 acceleration, bit 2 the 3D pipeline,
                                     bit 3 programs give the GPU all it can draw (DRAW=ALL), bit 4 no
@@ -1622,12 +1622,21 @@ int32_t driver_device(uint32_t request, uint32_t a, uint32_t b, uint32_t result[
         return igd_gpu_recover(a != 0);
     case DRIVER_DEVICE_GPU_EXTEND:
     {
-        if (a > EXTEND_LAYOUTS || (a && !session_compositor()))
-            return a > EXTEND_LAYOUTS ? PROCESS_INVALID : PROCESS_NO_DESKTOP;
+        /* a: the layout (0 off, EXTEND_* + 1); bit 8: plane A off for EXTEND_MONITOR; bit 9:
+           the compositor is not told yet, and a of only bit 9 tells it (GPUDEBUG.CFG's slow steps) */
+        if (a == 0x200u)
+        {
+            session_trace_begin();
+            session_display_changed(true);
+            return 0;
+        }
+        uint32_t layout = a & 0xFFu;
+        if (layout > EXTEND_LAYOUTS || (a & ~0x3FFu) || (layout && !session_compositor()))
+            return layout > EXTEND_LAYOUTS || (a & ~0x3FFu) ? PROCESS_INVALID : PROCESS_NO_DESKTOP;
         bool was = igd_extended(0, 0);
-        int32_t done = igd_extend(a, b >> 16, b & 0xFFFFu);
+        int32_t done = igd_extend(layout, b >> 16, b & 0xFFFFu, (a & 0x100u) != 0);
         if (done == 0 || was != igd_extended(0, 0))
-            session_display_changed();
+            session_display_changed((a & 0x200u) == 0);
         return done;
     }
     case DRIVER_DEVICE_SOUND_INFO:

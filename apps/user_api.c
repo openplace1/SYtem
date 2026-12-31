@@ -228,6 +228,7 @@ static void gui_stop(void) { (void)CALL(SYS_GUI_STOP, 0, 0, 0, 0, 0); }
 static bool gui_end(void) { return CALL(SYS_GUI_END, 0, 0, 0, 0, 0) == 1; }
 static void gui_info(gui_info_t *info) { (void)CALL(SYS_GUI_INFO, info, 0, 0, 0, 0); }
 static void gui_screens(gui_screens_t *screens) { (void)CALL(SYS_GUI_INFO, screens, 1, 0, 0, 0); }
+static int32_t discard(uintptr_t address, uint32_t size) { return (int32_t)CALL(SYS_DISCARD, address, size, 0, 0, 0); }
 static fat32_result_t read_at(const char *path, uint32_t offset, uint8_t *buffer,
                               uint32_t capacity, uint32_t *count)
 {
@@ -402,7 +403,7 @@ static int32_t account(uint32_t op, uint32_t a, uint32_t b, uint32_t c)
 }
 
 static app_api_t user_api = {
-    .version = 20, .print = print, .putc = putc, .clear = clear, .backspace = backspace,
+    .version = 21, .print = print, .putc = putc, .clear = clear, .backspace = backspace,
     .read_line = read_line, .run_program = run_program, .cwd = current_directory,
     .mount_first = mount_first, .mount = mount, .volume_info = volume_info, .list = list,
     .cat = cat, .stat = stat, .read_file = read_file, .create_file = create_file,
@@ -428,7 +429,7 @@ static app_api_t user_api = {
     .disk_info = disk_info,
     .account = account,
     .mmap = memory_map, .munmap = memory_unmap, .process_fork = fork_process, .cpu = cpu_call,
-    .power = power_call, .log = log_call, .gpu = gpu_call, .gui_screens = gui_screens,
+    .power = power_call, .log = log_call, .gpu = gpu_call, .gui_screens = gui_screens, .discard = discard,
 };
 
 /* The table of system calls for a program, filled with its command line. */

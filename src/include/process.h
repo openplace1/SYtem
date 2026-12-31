@@ -167,6 +167,7 @@ bool process_user_range(uint32_t address, uint32_t size, bool write);
 /* Moves the end of an ELF program's heap and returns the new end, or the old one when the
    move is refused; 0 for programs without a heap. */
 uintptr_t process_brk(uintptr_t end);
+int32_t process_discard(uint32_t address, uint32_t size);
 /* Memory maps (src/proc/memory.c). process_mmap gives size bytes of zeroed memory, or of the
    file path from offset on (a private copy read at once; writes stay in memory) when path is
    not 0; returns the address or 0. Maps are never executable. process_munmap removes whole

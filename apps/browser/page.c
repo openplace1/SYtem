@@ -44,7 +44,7 @@ static const char *const tag_names[TAG_COUNT] = {
     "listing", "main",     "marquee",    "math",     "menu",       "meta",     "nav",    "nobr",
     "noembed", "noframes", "noscript",   "object",   "ol",         "optgroup", "option", "p",
     "param",   "picture",  "plaintext",  "pre",      "rp",         "rt",       "script", "search",
-    "section", "select",   "source",     "style",    "summary",    "svg",      "table",  "tbody",
+    "section", "select",   "slot",       "source",     "style",    "summary",    "svg",      "table",  "tbody",
     "td",      "template", "textarea",   "tfoot",    "th",         "thead",    "title",  "tr",
     "track",   "ul",       "video",      "wbr",      "xmp"};
 

@@ -494,8 +494,9 @@ static void build_node(node_t *n, box_t *parent, int32_t ordinal)
 {
     if (n->type == NODE_TEXT)
     {
-        if (n->length && n->parent && n->parent->style)
-            build_text(n->text, n->length, n->parent->style, n, parent);
+        const node_t *up = node_flat_parent(n);
+        if (n->length && up && up->style)
+            build_text(n->text, n->length, up->style, n, parent);
         return;
     }
     const style_t *s = n->style;
@@ -647,7 +648,7 @@ static void build_children(node_t *n, box_t *parent)
     /* A closed details shows its summary only; the styles hide elements, this the text */
     bool closed =
         n->type == NODE_ELEMENT && n->tag == TAG_DETAILS && !node_attribute_text(n, "open");
-    for (node_t *c = n->first; c; c = c->next)
+    for (node_t *c = node_flat_first(n); c; c = node_flat_next(c, n))
     {
         if (closed && c->type == NODE_TEXT)
             continue;
@@ -4512,19 +4513,8 @@ static void keep_scrolls(box_t *b, unsigned depth);
 
 void layout_forget(node_t *document)
 {
-    for (node_t *n = document; n;)
-    {
+    for (node_t *n = document; n; n = node_walk_next(n, document))
         n->box = 0;
-        if (n->first)
-            n = n->first;
-        else
-        {
-            while (n && !n->next)
-                n = n->parent;
-            if (n)
-                n = n->next;
-        }
-    }
 }
 
 box_t *layout_page(node_t *document, const layout_view_t *v, int32_t *page_width,
@@ -4593,12 +4583,25 @@ static uint64_t found_layer; /* of the node hit found last: where it is painted 
    cannot rise above what is above it. Past the deepest place, the higher layer counts. */
 #define LAYER_DEPTHS 4u
 
+/* z-index in the 15 bits of a layer, in the same order: as it is up to 8000, beyond that by its
+   power of two (pages put overlays at 1000001 and at 2147483647 over each other) */
+static int32_t layer_z(int32_t z)
+{
+    int64_t size = z < 0 ? -(int64_t)z : z;
+    if (size <= 8000)
+        return z;
+    uint32_t bits = 0;
+    for (uint64_t rest = (uint64_t)(size - 8000); rest > 1u; rest >>= 1)
+        ++bits;
+    int32_t squeezed = 8001 + (int32_t)bits * 250;
+    return z < 0 ? -squeezed : squeezed;
+}
+
 static uint64_t layer_of(const box_t *b, uint64_t outer)
 {
     if (b->style->position == POSITION_STATIC || b->type == BOX_INLINE || b->type == BOX_TEXT)
         return outer;
-    int32_t z = b->style->z_index;
-    z = z < -16000 ? -16000 : z > 16000 ? 16000 : z;
+    int32_t z = layer_z(b->style->z_index);
     uint32_t depth = (uint32_t)(outer & 3u);
     uint32_t shift = 4u + 15u * (LAYER_DEPTHS - 1u - depth);
     uint64_t place = (uint64_t)(uint32_t)(0x4000 + z);
@@ -4767,7 +4770,7 @@ node_t *layout_wheel(node_t *node, int32_t dx, int32_t dy)
 {
     /* Scrollers between an absolute box and its containing block do not move it */
     bool escaping = false;
-    for (node_t *n = node; n; n = n->parent)
+    for (node_t *n = node; n; n = node_flat_parent(n))
     {
         const box_t *b = n->box;
         if (!b)

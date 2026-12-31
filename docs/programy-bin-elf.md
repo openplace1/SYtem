@@ -170,7 +170,7 @@ Pamięć programu ELF:
 | Obszar | Adresy |
 | --- | --- |
 | Segmenty `PT_LOAD` | od `0x00400000` do `0x2FEF8000`; prawa stron według flag segmentu: kod (`PF_X`) tylko do odczytu i wykonania, dane (`PF_W`) bez wykonania; zapis do kodu kończy program |
-| Sterta | od końca ostatniego segmentu (z ASLR o losowe 0–16 MiB dalej), rośnie przez `brk(end)` do 384 MiB; obniżenie oddaje strony; bez prawa wykonania |
+| Sterta | od końca ostatniego segmentu (z ASLR o losowe 0–16 MiB dalej), rośnie przez `brk(end)` do 384 MiB; obniżenie oddaje strony, a `discard(address, size)` (`SYS_DISCARD`, API w wersji 21) oddaje całe strony w środku, które po dotknięciu wracają wyzerowane (`heap_give_back` w `apps/lib/heap.c` dla wolnych bloków od 64 KiB); bez prawa wykonania |
 | Stos | 1 MiB pod `0x30000000` (z ASLR losowo do 64 MiB niżej), strony przy pierwszym użyciu; niżej 32 KiB stron ochronnych (`Stack overflow`); bez prawa wykonania |
 
 Gdy program kończy się przez wyjątek procesora, konsola jądra podaje też

@@ -1044,6 +1044,8 @@ static uint32_t frame_b, pipe_b_writes;
    costs slow_read_ms of the simulated clock (sim_ms), as a stalled read does */
 static bool no_dpll_clock;
 static uint32_t sim_ms, slow_read_ms;
+/* pipe A as well: its transcoder, FDI training and frame counter (test_panel_back) */
+static bool sim_pipe_a;
 
 static bool pipe_b_clocked(void);
 
@@ -1064,7 +1066,7 @@ static uint32_t sim_read(uint32_t reg)
             value |= (uint32_t)edid_of_pin[stream_pin][stream_at] << (8 * b);
         return value;
     }
-    if (reg == PIPEAFRMCOUNT && counting)
+    if (reg == PIPEAFRMCOUNT && (counting || (sim_pipe_a && (regs[PIPEACONF / 4] & PIPE_STATE))))
         return ++frame;
     if (reg >= 0x70000u + 0x1000u && reg < 0x72000u && (regs[PIPEBCONF / 4] & PIPE_ENABLE) && !pipe_b_clocked())
         sim_ms += slow_read_ms;
@@ -1108,6 +1110,28 @@ static void sim_output_write(uint32_t reg, uint32_t value)
     }
 }
 
+/* Pipe A's side of the PCH as sim_output_write does pipe B's */
+static void sim_pipe_a_write(uint32_t reg, uint32_t value)
+{
+    if (reg == 0xF0008u)
+        regs[reg / 4] = (value & TRANS_ENABLE) ? value | TRANS_STATE : value & ~TRANS_STATE;
+    if (reg == 0xF0014u)
+        regs[reg / 4] = 0;
+    uint32_t tx = regs[0x60100u / 4], rx = regs[0xF000Cu / 4];
+    bool clocked = (regs[PIPEACONF / 4] & PIPE_ENABLE) && (regs[0xC6014u / 4] & DPLL_VCO_ENABLE);
+    if (clocked && (tx & FDI_TX_ENABLE))
+        regs[PIPEACONF / 4] |= PIPE_STATE;
+    else
+        regs[PIPEACONF / 4] &= ~PIPE_STATE;
+    if ((tx & FDI_TX_ENABLE) && (rx & FDI_RX_ENABLE) && clocked && reg != 0xF0014u)
+    {
+        if ((tx & FDI_TRAIN_MASK) == FDI_TRAIN_PATTERN_1 && (rx & FDI_TRAIN_MASK) == FDI_TRAIN_PATTERN_1)
+            regs[0xF0014u / 4] |= FDI_RX_BIT_LOCK;
+        if ((tx & FDI_TRAIN_MASK) == FDI_TRAIN_PATTERN_2 && (rx & FDI_TRAIN_MASK) == FDI_TRAIN_PATTERN_2)
+            regs[0xF0014u / 4] |= FDI_RX_SYMBOL_LOCK;
+    }
+}
+
 static void sim_write(uint32_t reg, uint32_t value)
 {
     if (strict && !igd_writable(reg))
@@ -1117,6 +1141,8 @@ static void sim_write(uint32_t reg, uint32_t value)
     }
     regs[reg / 4] = value;
     sim_output_write(reg, value);
+    if (sim_pipe_a)
+        sim_pipe_a_write(reg, value);
     if (reg == GMBUS1)
     {
         if (value & GMBUS_SW_CLR_INT)
@@ -2041,7 +2067,7 @@ static void test_output(void)
     check(gpu_edid_parse(monitor, &parsed) && parsed.mode.width == 1920 && parsed.clock_khz == 148500 &&
               strcmp(parsed.name, "DELL U2312") == 0,
           "output: the monitor's EDID");
-    gpu_output_t out = {GPU_PORT_VGA, parsed.mode, parsed.clock_khz, 1366, 768, 0};
+    gpu_output_t out = {GPU_PORT_VGA, parsed.mode, parsed.clock_khz, 1366, 768, 0, false};
     check(gpu_output_check(&out, 270000, &dpll, &fdi) == GPU_OUTPUT_OK, "output: 1080p on VGA");
     gpu_output_t bad = out;
     bad.mode.flags |= 0x80u;
@@ -2220,7 +2246,7 @@ static void test_output(void)
         regs[PCH_LVDS / 4] = LVDS_A3_POWER; /* off, 8 bits a color */
         regs[BLC_PWM_PCH_CTL2 / 4] = 4648u << 16;
         check(gpu_port_on_pipe_a(&ops) == GPU_PORT_HDMIC, "panel: pipe A drives HDMI C");
-        gpu_output_t po = {GPU_PORT_LVDS, pe.mode, pe.clock_khz, 1024, 768, gpu_lvds_channels(regs[PCH_LVDS / 4])};
+        gpu_output_t po = {GPU_PORT_LVDS, pe.mode, pe.clock_khz, 1024, 768, gpu_lvds_channels(regs[PCH_LVDS / 4]), false};
         gpu_output_state_t ps;
         check(gpu_output_enable(&ops, &po, &ps) == GPU_OUTPUT_OK && ps.on, "panel: it starts on pipe B");
         check(!denied_write, "panel: every write is one the kernel allows");
@@ -2297,6 +2323,78 @@ static void test_output(void)
           "output: the ports' pins and registers");
     check(igd_writable(WM0_PIPEB) && igd_writable(FDI_RXB_CHICKEN) && !igd_writable(0x45124u) && !igd_writable(0xC2014u),
           "output: watermarks and FDI's chicken bits writable, no more");
+}
+
+/* A monitor at start-up: the firmware drives it on pipe A (1024x768 over HDMI C) and leaves the
+   panel dark; GPU.DRV reads that output back, puts the panel on pipe A at its own size, and can
+   give the monitor pipe A again as it was */
+static void test_panel_back(void)
+{
+    static uint8_t panel_edid[256];
+    make_edid(panel_edid);
+    gpu_edid_t pe;
+    check(gpu_edid_parse(panel_edid, &pe), "panel back: its EDID");
+    panel_running();
+    gpu_dpll_t d;
+    check(gpu_dpll_find(65000, &d), "panel back: the firmware's 65 MHz");
+    regs[0x60000u / 4] = 1023u | 1343u << 16; /* VESA 1024x768 at 60 Hz */
+    regs[0x60004u / 4] = 1023u | 1343u << 16;
+    regs[0x60008u / 4] = 1047u | 1183u << 16;
+    regs[0x6000Cu / 4] = 767u | 805u << 16;
+    regs[0x60010u / 4] = 767u | 805u << 16;
+    regs[0x60014u / 4] = 770u | 776u << 16;
+    regs[PIPEASRC / 4] = 1023u << 16 | 767u;
+    regs[DSPASTRIDE / 4] = 4096;
+    regs[0xC6040u / 4] = gpu_dpll_fp(&d);
+    regs[0xC6014u / 4] = gpu_dpll_control(&d, true);
+    regs[0xF0008u / 4] = TRANS_ENABLE | TRANS_STATE;
+    regs[0x60100u / 4] = FDI_TX_ENABLE | FDI_TX_PLL_ENABLE | FDI_TRAIN_NONE;
+    regs[0xF000Cu / 4] = FDI_RX_ENABLE | FDI_RX_PLL_ENABLE | FDI_TRAIN_NONE;
+    regs[PCH_HDMIC / 4] = HDMI_ENABLE | HDMI_ENCODING_TMDS | HDMI_DETECTED;
+    regs[PCH_PP_CONTROL / 4] = 0;
+    regs[PCH_PP_STATUS / 4] = 0;
+    regs[PCH_LVDS / 4] = LVDS_A3_POWER;
+    regs[BLC_PWM_CPU_CTL2 / 4] = BLM_PWM_ENABLE | BLM_PIPE_B; /* left on B */
+    regs[BLC_PWM_PCH_CTL2 / 4] = 4648u << 16;
+    sim_pipe_a = strict = true;
+    gpu_output_t fw;
+    check(gpu_output_of_pipe_a(&ops, GPU_PORT_HDMIC, &fw) && fw.pipe_a && fw.port == GPU_PORT_HDMIC &&
+              fw.mode.width == 1024 && fw.mode.height == 768 && fw.mode.hblank == 320 && fw.mode.vblank == 38 &&
+              fw.mode.hsync_offset == 24 && fw.mode.hsync_width == 136 && fw.mode.vsync_offset == 3 &&
+              fw.mode.vsync_width == 6 && fw.source_width == 1024 && fw.source_height == 768 &&
+              fw.clock_khz > 64600 && fw.clock_khz < 65400,
+          "panel back: the firmware's output read back from pipe A");
+    uint32_t b_writes = pipe_b_writes;
+    gpu_output_t po = {GPU_PORT_LVDS, pe.mode, pe.clock_khz, 1366, 768, gpu_lvds_channels(regs[PCH_LVDS / 4]), true};
+    gpu_output_state_t ps;
+    check(gpu_output_enable(&ops, &po, &ps) == GPU_OUTPUT_OK && ps.on && ps.pipe_a, "panel back: the panel starts on pipe A");
+    check(!denied_write, "panel back: every write is one the kernel allows");
+    uint32_t lvds = regs[PCH_LVDS / 4];
+    check((lvds & LVDS_PORT_EN) && !(lvds & LVDS_PIPE_B) && !(regs[PCH_HDMIC / 4] & HDMI_ENABLE),
+          "panel back: LVDS on pipe A, the monitor's port off");
+    check((regs[0xC6014u / 4] & (3u << 26)) == DPLL_MODE_LVDS && regs[PIPEASRC / 4] == (1365u << 16 | 767u) &&
+              !(regs[PFA_CTL_1 / 4] & PF_ENABLE) && (regs[0xF0008u / 4] & TRANS_STATE) &&
+              regs[0x60000u / 4] == (1365u | (1366u + pe.mode.hblank - 1u) << 16),
+          "panel back: DPLL A in LVDS mode, the panel's timings, no fitter, transcoder A runs");
+    check(pipe_b_writes == b_writes && !(regs[PIPEBCONF / 4] & PIPE_ENABLE) && regs[PCH_DPLL_B / 4] == 0,
+          "panel back: pipe B untouched");
+    check((regs[PCH_PP_STATUS / 4] & PP_ON) && (regs[BLC_PWM_CPU_CTL2 / 4] & (BLM_PWM_ENABLE | BLM_PIPE_B)) == BLM_PWM_ENABLE,
+          "panel back: powered, the backlight's PWM moved to pipe A");
+    /* the way back: the monitor on pipe A as the firmware had it */
+    gpu_output_disable(&ops, &ps);
+    check(!(regs[PCH_LVDS / 4] & LVDS_PORT_EN) && !(regs[PIPEACONF / 4] & PIPE_ENABLE) && regs[0xC6014u / 4] == 0,
+          "panel back: off again, pipe A stopped");
+    gpu_output_state_t back;
+    check(gpu_output_enable(&ops, &fw, &back) == GPU_OUTPUT_OK && (regs[PCH_HDMIC / 4] & HDMI_ENABLE) &&
+              !(regs[PCH_HDMIC / 4] & HDMI_PIPE_B) && regs[0x60000u / 4] == (1023u | 1343u << 16) &&
+              regs[0x60008u / 4] == (1047u | 1183u << 16) && !(regs[0xC6014u / 4] & DPLL_MODE_LVDS) &&
+              (regs[0xC6014u / 4] & DPLL_SDVO_HIGH_SPEED),
+          "panel back: the monitor gets pipe A back with the firmware's timings");
+    /* a panel on pipe B is not taken for pipe A */
+    gpu_output_disable(&ops, &back);
+    regs[PCH_LVDS / 4] = LVDS_PORT_EN | LVDS_PIPE_B | LVDS_A0A2_POWER;
+    check(gpu_output_enable(&ops, &po, &ps) == GPU_OUTPUT_BUSY, "panel back: an LVDS port on pipe B is not taken");
+    sim_pipe_a = strict = false;
 }
 
 int main(void)
@@ -2412,6 +2510,7 @@ int main(void)
     check(named_count > 40 && allowed, "the report's registers are readable");
 
     test_output();
+    test_panel_back();
     test_flip();
     test_accel();
     test_recover_policy();

@@ -476,6 +476,12 @@ $(BUILD)/tools/test_picture_heap: tools/tests/test_picture_heap.c apps/gui/lib/p
 		-Dheap_alloc=gui_heap_alloc -Dheap_free=gui_heap_free -Dheap_resize=gui_heap_resize -Dheap_shrink=gui_heap_shrink \
 		-Isrc/include -Iapps -Iapps/gui/lib -o $@ $(filter %.c,$^)
 
+# The heap of ELF programs: blocks keep their bytes, a free end goes back to the system. It keeps
+# 32-bit addresses, so the test is no PIE and maps its memory below 4 GiB.
+$(BUILD)/tools/test_heap: tools/tests/test_heap.c apps/lib/heap.c apps/lib/heap.h
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 $(HOST_CFLAGS) -no-pie -Isrc/include -Iapps -o $@ $(filter %.c,$^)
+
 # Tab completion of the kernel's line editing over a made-up tree
 $(BUILD)/tools/test_complete: tools/tests/test_complete.c src/proc/complete.c src/include/complete.h
 	@mkdir -p $(dir $@)
@@ -884,14 +890,14 @@ $(DEMO_DISK): $(DISK_INPUTS) tools/store-repos.cfg
 		$(WEB_PLACED) $(FONT_PLACED) $(GUI_DATA_PLACED) $(ICON_PLACED) $(SHELL_DATA_PLACED) $(BOOT_PLACED) PICTURES/WALLPAPR=$(WALLPAPERS) \
 		$(STORE_PLACED) $(MEDIA_PLACED) STORE/REPOS.CFG=tools/store-repos.cfg
 
-$(SMOKE_DISK): $(DISK_INPUTS)
+$(SMOKE_DISK): $(DISK_INPUTS) tools/smoke/SETUP.CFG
 	@mkdir -p $(dir $@)
 	python3 $< $@ $(SHELL_BIN) -- $(COMMAND_BINS) $(NET_COMMAND_BINS) -- $(TEST_PLACED) $(ELF_PLACED) $(DRIVER_PLACED) $(GUI_PLACED) $(DOCS_PLACED) \
 		$(WEB_PLACED) $(FONT_PLACED) $(GUI_DATA_PLACED) $(ICON_PLACED) $(SHELL_DATA_PLACED) $(BOOT_PLACED) PICTURES/WALLPAPR=$(WALLPAPERS) \
-		$(STORE_PLACED) $(MEDIA_PLACED) $(STORE_APP_PLACED)
+		$(STORE_PLACED) $(MEDIA_PLACED) $(STORE_APP_PLACED) GUI/SETUP.CFG=tools/smoke/SETUP.CFG
 
 check: $(ISO) $(DEMO_DISK) $(SMOKE_DISK) $(BUILD)/tools/test_h264 $(BUILD)/tools/test_aac $(BUILD)/tools/test_mp3 $(BUILD)/tools/test_gpu $(BUILD)/tools/test_alc $(BUILD)/tools/test_wpa $(BUILD)/tools/test_webp $(BUILD)/tools/mkfs_image $(USB_IMAGE) \
-       $(BUILD)/tools/test_net $(BUILD)/tools/test_aml $(ACPI_TEST_TABLES) $(BUILD)/tools/test_glass $(BUILD)/tools/test_draw $(BUILD)/fonts/GLYPHS.DAT $(BUILD)/tools/test_motion $(BUILD)/tools/test_calc $(BUILD)/tools/test_games $(BUILD)/tools/test_vivid $(BUILD)/tools/test_keyboard $(BUILD)/tools/test_region $(BUILD)/tools/test_picture_heap $(BUILD)/tools/test_complete fuzz-check \
+       $(BUILD)/tools/test_net $(BUILD)/tools/test_aml $(ACPI_TEST_TABLES) $(BUILD)/tools/test_glass $(BUILD)/tools/test_draw $(BUILD)/fonts/GLYPHS.DAT $(BUILD)/tools/test_motion $(BUILD)/tools/test_calc $(BUILD)/tools/test_games $(BUILD)/tools/test_vivid $(BUILD)/tools/test_keyboard $(BUILD)/tools/test_region $(BUILD)/tools/test_picture_heap $(BUILD)/tools/test_heap $(BUILD)/tools/test_complete fuzz-check \
        $(BUILD)/tools/test_syboot $(SYBOOT) $(BUILD)/tools/test_store_repo $(BUILD)/tools/test_zip $(BUILD)/tools/test.zip $(BUILD)/tools/test_gpu_clock \
        $(BUILD)/tools/test_syboot_bios $(BUILD)/tools/syboot-gpt.img $(SYBOOT_BIN) $(SYBOOT_MBR)
 	python3 tools/check_consistency.py --self-test
@@ -906,6 +912,7 @@ check: $(ISO) $(DEMO_DISK) $(SMOKE_DISK) $(BUILD)/tools/test_h264 $(BUILD)/tools
 	$(BUILD)/tools/test_keyboard
 	$(BUILD)/tools/test_region lang
 	$(BUILD)/tools/test_complete
+	$(BUILD)/tools/test_heap
 	$(BUILD)/tools/test_picture_heap $(BUILD)/fuzz/seeds/picture tools/fuzz/regress/picture
 	$(BUILD)/tools/test_mp3 apps/gui/media/DEMO.MP3
 	$(BUILD)/tools/test_gpu

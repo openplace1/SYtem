@@ -9,8 +9,9 @@ podaje `make FONT_DIR=/inny/folder`, a inny plik emoji `make EMOJI_FONT=plik.ttf
 znaków chińskich, japońskich i koreańskich (Droid Sans Fallback, licencja Apache 2.0) leży w
 repozytorium w `fonts/`; inny podaje `make CJK_FONT=plik.ttf` (TrueType z tabelą `glyf`).
 Font systemu, Inter, i font kolumnowy JetBrains Mono (oba SIL OFL, licencje
-`fonts/OFL-INTER.TXT` i `fonts/OFL-JBMONO.TXT`) też leżą w `fonts/`. `fsck.vfat` jest używany przez
-test, gdy jest dostępny, a `ffmpeg` z `libx264` przez `make check` do porównania dekoderów
+`fonts/OFL-INTER.TXT` i `fonts/OFL-JBMONO.TXT`) też leżą w `fonts/`. Tapety rysuje
+`python3` z numpy i Pillow (paczki `python-numpy` i `python-pillow`); bez nich powstaje
+tylko mała `Hills.bmp`. `fsck.vfat` jest używany przez test, gdy jest dostępny, a `ffmpeg` z `libx264` przez `make check` do porównania dekoderów
 H.264 i AAC z wzorcem (bez niego ta część jest pomijana), a Pillow z WebP do porównania
 dekodera WebP z libwebp. `make check` potrzebuje też `iasl` (pakiet ACPICA, tablice testowe
 ACPI) i kompilatora z AddressSanitizer i UBSan (GCC je ma), a `make fuzz` — `clang` z
@@ -129,8 +130,8 @@ matowego szkła; kroki przenikają się, a karta sprężyście zmienia wysokoś�
    strefie) i format daty (14.11.2026, 2026-11-14, 11/14/2026);
 3. **Konto**: nazwa, hasło dwa razy i przełącznik *Loguj automatycznie*;
    pierwsze konto jest administratorem;
-4. **Wygląd**: tapeta (dwie nowe, jasna GLOW i ciemna DUSK, oraz cztery
-   dotychczasowe) widoczna od razu w tle, motyw jasny albo ciemny (sam
+4. **Wygląd**: tapeta (sześć z dysku: jasne Silk, Alpine i Lagoon, ciemne
+   Dusk, Aurora i Nebula) widoczna od razu w tle, motyw jasny albo ciemny (sam
    dobiera się do tapety, dopóki go nie zmienisz) i kolor akcentu;
 5. **Gotowe**: ustawienia trafiają do `/GUI/SETUP.CFG` i `/System/REGION.CFG`,
    konto do `/ACCOUNTS.CFG`, `FIRSTRUN.TXT` znika, a pulpit loguje się od razu

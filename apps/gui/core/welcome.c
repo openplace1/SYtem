@@ -92,8 +92,8 @@ static bool dark;
 static bool theme_touched;
 static unsigned accent;
 
-static const char *const wallpapers[WALLPAPER_COUNT] = {"Glow", "Dusk", "Aurora", "Ocean", "Peaks", "Lake"};
-static const bool wallpaper_dark[WALLPAPER_COUNT] = {false, true, true, true, false, false};
+static const char *const wallpapers[WALLPAPER_COUNT] = {"Silk", "Dusk", "Aurora", "Alpine", "Lagoon", "Nebula"};
+static const bool wallpaper_dark[WALLPAPER_COUNT] = {false, true, true, false, false, true};
 static const uint32_t accents[] = {0x2F81F7u, 0x8957E5u, 0xDB61A2u, 0xF85149u, 0xF0883Eu, 0x3FB950u, 0x6E7781u};
 #define ACCENT_COUNT (sizeof(accents) / sizeof(accents[0]))
 
@@ -181,7 +181,7 @@ static void blur(uint32_t *pixels, int width, int height, int radius)
 static void wallpaper_path(char *path, unsigned index)
 {
     path[0] = '\0';
-    text_append(text_append(text_append(path, "/Pictures/Wallpapers/"), wallpapers[index]), ".bmp");
+    text_append(text_append(text_append(path, "/Pictures/Wallpapers/"), wallpapers[index]), ".jpg");
 }
 
 /* The part of a picture that fills width x height, cut in the middle */
@@ -257,7 +257,7 @@ static void make_thumbs(void)
         wallpaper_path(path, i);
         gui_image_t picture;
         uint32_t *thumb = thumbs + i * THUMB_W * THUMB_H;
-        if (!image_load(path, &picture))
+        if (!image_load_small(path, THUMB_W, THUMB_H, &picture))
         {
             rect_t part = filling(&picture, THUMB_W, THUMB_H);
             image_scale_part(&picture, &part, thumb, THUMB_W, THUMB_H, THUMB_W);

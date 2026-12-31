@@ -12,7 +12,7 @@
 #define VBE_DATA 0x01CF
 #define VBE_ENABLED 0x01u
 #define VBE_LINEAR 0x40u
-#define VIDEO_MAP_LIMIT DEVICE_FRAMEBUFFER_SIZE
+#define VIDEO_MAP_LIMIT DEVICE_GPU_AREA /* the GPU's ring area lies above (vmm.h) */
 
 /* igd.c (not igd.h: its pci.h names collide with the probe below) */
 void igd_flip_stop(void);

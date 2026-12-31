@@ -403,6 +403,76 @@ static void native_mode(void)
     log_line("Native mode: no pipe scales a smaller mode onto its display; nothing to do");
 }
 
+static void backlight_apply(void);
+
+/* A monitor at start-up: the firmware gave pipe A to it, in a size of its own choosing, and left
+   the panel dark. The panel goes back on pipe A at its native size, so the monitor becomes the
+   second screen as when it is plugged in later (mirror, extend or alone, as Settings say). If
+   the panel does not start, the monitor gets pipe A back as the firmware had it. */
+static bool panel_back_to_a(uint32_t monitor)
+{
+    char text[200];
+    (void)app_api->driver_device(DRIVER_DEVICE_GPU_INFO, 0, 0, result);
+    uint64_t aperture = (uint64_t)result[1] << 20;
+    (void)app_api->driver_device(DRIVER_DEVICE_GPU_INFO, 1, 0, result);
+    uint32_t offset = result[0];
+    const gpu_mode_t *m = &panel_parsed.mode;
+    uint32_t stride = (m->width * 4u + 63u) & ~63u;
+    gpu_output_t firmware;
+    if (offset == ~0u || (uint64_t)offset + (uint64_t)stride * m->height > aperture ||
+        !gpu_output_of_pipe_a(&ops, monitor, &firmware))
+    {
+        log_line("Screens: the panel stays dark at start-up (no room for its size, or the firmware's mode is not known)");
+        return false;
+    }
+    uint32_t plane = reg_read(DSPACNTR), old_stride = reg_read(DSPASTRIDE), surface = reg_read(DSPASURF);
+    /* the plane off while its pipe changes (Linux's order) */
+    reg_write(DSPACNTR, plane & ~DISPLAY_PLANE_ENABLE);
+    reg_write(DSPASURF, surface);
+    gpu_output_t panel = {.port = GPU_PORT_LVDS,
+                          .mode = *m,
+                          .clock_khz = panel_parsed.clock_khz,
+                          .source_width = m->width,
+                          .source_height = m->height,
+                          .lvds_channels = gpu_lvds_channels(reg_read(PCH_LVDS)),
+                          .pipe_a = true};
+    gpu_output_state_t state;
+    uint32_t error = gpu_output_enable(&ops, &panel, &state);
+    if (!error)
+    {
+        reg_write(DSPASTRIDE, stride);
+        reg_write(DSPALINOFF, 0);
+        reg_write(DSPATILEOFF, 0);
+        reg_write(DSPACNTR, plane | DISPLAY_PLANE_ENABLE);
+        reg_write(DSPASURF, surface);
+        if (app_api->driver_device(DRIVER_DEVICE_GPU_RESIZE, m->width << 16 | m->height, stride, result) == 0)
+        {
+            char *out = gpu_text(gpu_text(text, "Screens: the monitor on "), gpu_port_name(monitor));
+            out = gpu_number(gpu_text(out, " had pipe A at start-up; the laptop's panel has it again, "), m->width);
+            out = gpu_number(gpu_text(out, "x"), m->height);
+            gpu_text(gpu_number(gpu_text(out, " in "), state.took_ms), " ms; the monitor becomes the second screen");
+            log_line(text);
+            backlight_apply();
+            return true;
+        }
+        error = GPU_OUTPUT_BUSY;
+        gpu_output_disable(&ops, &state);
+    }
+    char *out = gpu_text(gpu_text(text, "Screens: the panel did not start on pipe A ("), gpu_output_error(error));
+    log_line(gpu_text(out, "); the monitor gets it back"));
+    gpu_output_state_t back;
+    error = gpu_output_enable(&ops, &firmware, &back);
+    reg_write(DSPASTRIDE, old_stride);
+    reg_write(DSPACNTR, plane);
+    reg_write(DSPASURF, surface);
+    if (error)
+    {
+        out = gpu_text(gpu_text(gpu_text(text, "Screens: the monitor on "), gpu_port_name(monitor)), " did not start again: ");
+        log_line(gpu_text(out, gpu_output_error(error)));
+    }
+    return false;
+}
+
 /* Once the kernel knows (the desktop opened), the acceleration's state goes into the report */
 #define ACCEL_LOOK_MS 2000u
 static void tell_accel(void)
@@ -522,8 +592,6 @@ static struct
     bool monitor_off;
 } screen;
 
-static void backlight_apply(void);
-
 static void write_report(void)
 {
     (void)app_api->write_file(REPORT_PATH, (const uint8_t *)report, (uint32_t)(report_end - report));
@@ -538,17 +606,78 @@ static void panel_on(void)
                                          : "Second screen: the panel was turned on but does not say it is on");
 }
 
+/* /SYSTEM/GPUDEBUG.CFG, for tests on hardware, read at each start and stop of a second screen:
+   SLOW logs each step and waits 3 s after it, so that remote access fetches the log before a
+   step that freezes the machine; PLANEAOFF turns plane A off for the monitor alone; PANELON
+   leaves the panel powered then */
+#define DEBUG_PATH "/SYSTEM/GPUDEBUG.CFG"
+#define DEBUG_WAIT_MS 3000u
+#define DEBUG_WATCH_S 10u
+static bool debug_slow, debug_plane_off, debug_panel_on, debug_no_gpu;
+
+static bool has_word(const char *text, const char *word)
+{
+    for (; *text; ++text)
+        if (same_start(text, word))
+            return true;
+    return false;
+}
+
+static void debug_load(void)
+{
+    static char text[256];
+    uint32_t size = 0;
+    debug_slow = debug_plane_off = debug_panel_on = debug_no_gpu = false;
+    if (app_api->read_file(DEBUG_PATH, (uint8_t *)text, sizeof(text) - 1, &size) != FAT32_OK)
+        return;
+    text[size] = '\0';
+    debug_slow = has_word(text, "SLOW");
+    debug_plane_off = has_word(text, "PLANEAOFF");
+    debug_panel_on = has_word(text, "PANELON");
+    debug_no_gpu = has_word(text, "NOGPU");
+    log_line(debug_slow ? "Debug: GPUDEBUG.CFG, slow steps" : "Debug: GPUDEBUG.CFG");
+}
+
+static void debug_step(const char *what)
+{
+    if (!debug_slow)
+        return;
+    char text[160];
+    gpu_text(gpu_text(text, "Debug: "), what);
+    log_line(text);
+    app_api->sleep(DEBUG_WAIT_MS);
+}
+
+/* Slow steps after a change that froze the laptop: a line every second, so the last line
+   fetched over remote access says how long it lived */
+static void debug_watch(const char *what)
+{
+    if (!debug_slow)
+        return;
+    for (uint32_t second = 1; second <= DEBUG_WATCH_S; ++second)
+    {
+        app_api->sleep(1000);
+        char text[160];
+        gpu_text(gpu_number(gpu_text(gpu_text(gpu_text(text, "Debug: "), what), ", still running after "), second), " s");
+        log_line(text);
+    }
+}
+
 static void screen_stop(void)
 {
+    debug_load();
+    debug_step("the second screen stops; the panel on first");
     panel_on();
     if (screen.extended)
     {
+        debug_step("the kernel's layout goes off");
         (void)app_api->driver_device(DRIVER_DEVICE_GPU_EXTEND, 0, 0, result);
         screen.extended = false;
         log_line("Second screen: the extended desktop is off");
     }
     if (screen.output.on)
     {
+        debug_step("the mirror goes off, then pipe B");
         (void)app_api->driver_device(DRIVER_DEVICE_GPU_MIRROR, 0, 0, result);
         gpu_output_disable(&ops, &screen.output);
         log_line("Second screen: pipe B is off");
@@ -632,10 +761,29 @@ static void screen_start(void)
         gpu_output_t own = output;
         own.source_width = output.mode.width;
         own.source_height = output.mode.height;
+        debug_load();
+        debug_step("pipe B starts in the monitor's size");
         if (gpu_output_enable(&ops, &own, &screen.output) == 0)
         {
-            int32_t done = app_api->driver_device(DRIVER_DEVICE_GPU_EXTEND, layout,
+            debug_step(debug_plane_off ? "pipe B runs; the kernel's layout next, plane A off" : "pipe B runs; the kernel's layout next");
+            uint32_t asked = layout | (debug_plane_off ? 0x100u : 0u) | (debug_slow ? 0x200u : 0u);
+            int32_t done = app_api->driver_device(DRIVER_DEVICE_GPU_EXTEND, asked,
                                                   own.source_width << 16 | own.source_height, result);
+            debug_step(done == 0 ? "the kernel's layout is on" : "the kernel refused the layout");
+            debug_watch("the kernel's layout");
+            if (debug_no_gpu)
+            {
+                /* the GPU draws nothing for programs and copies nothing until the next start */
+                (void)app_api->driver_device(DRIVER_DEVICE_GPU_FLIP, 1u | (recover ? 64u : 0u), 0, result);
+                debug_step("the GPU's drawing for programs and its copies are off (NOGPU)");
+            }
+            if (debug_slow)
+            {
+                debug_step("the compositor is told next");
+                (void)app_api->driver_device(DRIVER_DEVICE_GPU_EXTEND, 0x200u, 0, result);
+                debug_step("the compositor was told");
+                debug_watch("the compositor's new size");
+            }
             if (done == 0)
             {
                 screen.extended = true;
@@ -651,8 +799,11 @@ static void screen_start(void)
                                                                   : " at its own size; ");
                 gpu_text(gpu_number(out, screen.output.took_ms), " ms");
                 log_line(text);
-                if (layout == EXTEND_MONITOR + 1u)
+                if (layout == EXTEND_MONITOR + 1u && !debug_panel_on)
+                {
                     panel_off();
+                    debug_step("the panel is off");
+                }
                 write_report();
                 return;
             }
@@ -1095,7 +1246,12 @@ int main(int argc, char **argv)
     if (backlight_ok)
         (void)gpu_backlight_set(&ops, level);
     if (modeset)
+    {
+        uint32_t monitor = gpu_port_on_pipe_a(&ops);
+        if (detect && monitor && panel_parsed_ok && !(reg_read(PCH_LVDS) & LVDS_PORT_EN))
+            (void)panel_back_to_a(monitor);
         native_mode();
+    }
     else
         log_line("Native mode: off (MODESET=OFF in /SYSTEM/GPU.CFG)");
     /* how the GPU's clock starts, before the kernel tests the GPU with the desktop */

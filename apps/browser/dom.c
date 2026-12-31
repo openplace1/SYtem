@@ -122,7 +122,10 @@ static void attribute_changed(node_t *node, const char *name)
         "value", "size", "colspan", "rowspan", "width", "height", "cols", "rows", "src", "srcset",
         "sizes", "href", "type", "content", "open", "label", "media", "rel", "disabled", "checked",
         "selected", "multiple", "start", "reversed", "span", "poster", "data", "placeholder", "alt",
-        "http-equiv", "nomodule", "async", "dir", "lang", "xmlns", "for", "name", "frameborder"};
+        "http-equiv", "nomodule", "async", "dir", "lang", "xmlns", "for", "name", "frameborder",
+        "slot", "exportparts"};
+    if (name == atom_lower("slot", 4) || (name == atom_lower("name", 4) && node->tag == TAG_SLOT))
+        node_slots_changed(node);
     if (!connected(node))
     {
         ++generation;
@@ -190,6 +193,99 @@ static value_t n_link(js_t *js, value_t self, int argc, value_t *argv, int magic
         return v_int(0);
     node_t *links[] = {node->parent, node->first, node->last, node->next, node->previous};
     return handle_of(links[magic]);
+}
+
+/* Shadow trees. shadow(0, host, flags): a new shadow root; (1, host): the root of a host;
+   (2, root): the host and flags of a root as [host, flags]; (3, slot): the nodes assigned to a
+   slot, in order; (4, node): the slot a node is assigned to; (5, slot, node): a manual root
+   assigns node to slot (node 0 takes all of the slot's away); (6, element): a custom element
+   got defined; (7): how many shadow roots were made */
+static value_t n_shadow(js_t *js, value_t self, int argc, value_t *argv, int magic)
+{
+    (void)self, (void)magic;
+    int32_t op = int_arg(argc, argv, 0);
+    if (op == 7)
+        return v_int((int32_t)(node_shadow_count() & 0x3FFFFFFF));
+    node_t *node = node_arg(argc, argv, 1);
+    if (!node)
+        return op == 3 || op == 2 ? array_new(js, 0) : v_int(0);
+    switch (op)
+    {
+    case 0:
+    {
+        if (node->type != NODE_ELEMENT || node->shadow)
+            return v_int(0);
+        node_t *root = node_attach_shadow(node, (uint8_t)int_arg(argc, argv, 2));
+        if (!root)
+            return js_throw_memory(js);
+        node_changed(node);
+        return handle_of(root);
+    }
+    case 1:
+        return handle_of(node->type == NODE_ELEMENT ? node->shadow : 0);
+    case 2:
+    {
+        value_t list = array_new(js, 0);
+        if (list == V_EXCEPTION)
+            return list;
+        if (!node_is_shadow_root(node))
+            return list;
+        if (!array_push(js, list, handle_of(node->shadow)) ||
+            !array_push(js, list, v_int(node->flags)))
+            return V_EXCEPTION;
+        return list;
+    }
+    case 3:
+    {
+        value_t list = array_new(js, 0);
+        node_t *host = list != V_EXCEPTION && node->type == NODE_ELEMENT && node->tag == TAG_SLOT
+                           ? node_tree_host(node)
+                           : 0;
+        if (host && (host->flags & NODE_SLOTS_DIRTY))
+            node_assign_slots(host);
+        for (node_t *c = host ? host->first : 0; c; c = c->next)
+            if (c->slot == node && !array_push(js, list, handle_of(c)))
+                return V_EXCEPTION;
+        return list;
+    }
+    case 4:
+    {
+        node_t *host = node->parent;
+        if (!host || host->type != NODE_ELEMENT || !host->shadow)
+            return v_int(0);
+        if (host->flags & NODE_SLOTS_DIRTY)
+            node_assign_slots(host);
+        return handle_of(node->slot);
+    }
+    case 5:
+    {
+        node_t *host = node->tag == TAG_SLOT ? node_tree_host(node) : 0;
+        if (!host || !(host->shadow->flags & NODE_MANUAL))
+            return v_int(0);
+        node_t *child = node_arg(argc, argv, 2);
+        if (!child)
+            for (node_t *c = host->first; c; c = c->next)
+                if (c->slot == node)
+                    c->slot = 0;
+        if (child && child->parent == host)
+            child->slot = node;
+        node_changed(host);
+        return v_int(1);
+    }
+    case 6:
+        if (node->flags & NODE_UNDEFINED)
+        {
+            node->flags &= (uint8_t)~NODE_UNDEFINED;
+            if (connected(node))
+            {
+                ++generation;
+                browser_restyle(node);
+            }
+        }
+        return v_int(0);
+    default:
+        return v_int(0);
+    }
 }
 
 static value_t n_data(js_t *js, value_t self, int argc, value_t *argv, int magic)
@@ -358,7 +454,12 @@ static value_t n_create(js_t *js, value_t self, int argc, value_t *argv, int mag
             return V_EXCEPTION;
         node->foreign = js_truthy(arg(argc, argv, 2));
         node->name = node->foreign ? atom(name, length) : atom_lower(name, length);
-        node->tag = node->foreign ? TAG_OTHER : atom_tag(node->name);
+        /* <svg> and <math> made by scripts are what the parser makes of them: foreign roots */
+        node->tag = !node->foreign ? atom_tag(node->name)
+                    : text_same(node->name, "svg")  ? TAG_SVG
+                    : text_same(node->name, "math") ? TAG_MATH
+                                                    : TAG_OTHER;
+        node_mark_custom(node);
         heap_free(name);
     }
     else if (type == NODE_TEXT || type == NODE_COMMENT)
@@ -379,6 +480,8 @@ static void unlink_node(node_t *node)
     node_t *parent = node->parent;
     if (!parent)
         return;
+    node_slots_changed(node);
+    node->slot = 0;
     if (node->previous)
         node->previous->next = node->next;
     else
@@ -406,13 +509,12 @@ static void link_node(node_t *parent, node_t *child, node_t *before)
         before->previous = child;
     else
         parent->last = child;
+    node_slots_changed(child);
 }
 
 static bool connected(const node_t *node)
 {
-    while (node->parent)
-        node = node->parent;
-    return node == page_document;
+    return node_top(node) == page_document;
 }
 
 /* insert(parent, child, before): DOM.JS checks the rules first. A fragment gives its
@@ -469,6 +571,7 @@ static node_t *clone(const node_t *from, bool deep)
     copy->tag = from->tag;
     copy->foreign = from->foreign;
     copy->checked = from->checked;
+    node_mark_custom(copy);
     copy->name = from->name;
     copy->text = from->text;
     copy->length = from->length;
@@ -496,6 +599,21 @@ static node_t *clone(const node_t *from, bool deep)
         }
         node_renumber(copy);
     }
+    /* A clonable shadow root comes with its host */
+    if (from->type == NODE_ELEMENT && from->shadow && (from->shadow->flags & NODE_CLONABLE))
+    {
+        node_t *root = node_attach_shadow(copy, from->shadow->flags);
+        if (!root)
+            return 0;
+        for (const node_t *child = from->shadow->first; child; child = child->next)
+        {
+            node_t *c = clone(child, true);
+            if (!c)
+                return 0;
+            link_node(root, c, 0);
+        }
+        node_renumber(root);
+    }
     return copy;
 }
 
@@ -520,6 +638,9 @@ static value_t n_parse(js_t *js, value_t self, int argc, value_t *argv, int magi
         return V_EXCEPTION;
     node_t *fragment = html_parse_fragment(context, html, length);
     heap_free(html);
+    /* setHTMLUnsafe and parseHTMLUnsafe: templates with shadowrootmode make shadow roots */
+    if (fragment && js_truthy(arg(argc, argv, 2)))
+        html_declarative_shadows(fragment);
     return fragment ? handle_of(fragment) : js_throw_memory(js);
 }
 
@@ -530,13 +651,37 @@ static value_t n_html(js_t *js, value_t self, int argc, value_t *argv, int magic
     if (!node)
         return str_ascii(js, "");
     bool outer = js_truthy(arg(argc, argv, 1));
+    /* html(node, outer, serializable, roots): getHTML with shadow roots */
+    const node_t *roots[32];
+    uint32_t root_count = 0;
+    value_t list = arg(argc, argv, 3);
+    int64_t listed = is_object(list) ? js_length_of(js, list) : 0;
+    if (listed < 0)
+        return V_EXCEPTION;
+    for (int64_t i = 0; i < listed && root_count < 32; ++i)
+    {
+        value_t v = js_get_index(js, list, (uint32_t)i);
+        if (v == V_EXCEPTION)
+            return v;
+        node_t *root = is_int(v) && int_of(v) > 0 ? dom_node((uint32_t)int_of(v)) : 0;
+        if (root)
+            roots[root_count++] = root;
+    }
+    html_serialize_shadows(js_truthy(arg(argc, argv, 2)), roots, root_count);
     uint32_t length = html_serialize(node, outer, 0, 0);
     if (length > TEXT_LIMIT)
+    {
+        html_serialize_shadows(false, 0, 0);
         return js_throw_error(js, ERR_RANGE, "Text too long");
+    }
     char *text = heap_alloc(length + 1);
     if (!text)
+    {
+        html_serialize_shadows(false, 0, 0);
         return js_throw_memory(js);
+    }
     html_serialize(node, outer, text, length);
+    html_serialize_shadows(false, 0, 0);
     value_t s = str_new(js, text, length);
     heap_free(text);
     return s;
@@ -699,15 +844,11 @@ static value_t n_dashed(js_t *js, value_t self, int argc, value_t *argv, int mag
                 dash = *c == '-';
         if (dash && !array_push(js, list, handle_of(node)))
             return V_EXCEPTION;
-        /* What a template holds is not part of the document */
+        /* What a template holds is not part of the document; shadow trees are */
         if (node != top && node->type == NODE_ELEMENT && node->tag == TAG_TEMPLATE && !node->foreign)
-        {
-            while (node != top && !node->next)
-                node = node->parent;
-            node = node == top ? 0 : node->next;
-        }
+            node = node_walk_after(node, top);
         else
-            node = after(node, top);
+            node = node_walk_next(node, top);
     }
     return list;
 }
@@ -981,15 +1122,44 @@ static value_t n_sheet_text(js_t *js, value_t self, int argc, value_t *argv, int
 }
 
 /* adoptedText(text): the sheets of document.adoptedStyleSheets as one text */
-static value_t n_adopted_text(js_t *js, value_t self, int argc, value_t *argv, int magic)
+/* constructedText(id, text): the text of a sheet of scripts */
+static value_t n_constructed_text(js_t *js, value_t self, int argc, value_t *argv, int magic)
 {
     (void)self, (void)magic;
     uint32_t length;
-    char *text = text_arg(js, argc, argv, 0, &length);
+    int32_t id = int_arg(argc, argv, 0);
+    char *text = text_arg(js, argc, argv, 1, &length);
     if (!text)
         return V_EXCEPTION;
-    browser_adopted_sheets(text, length);
+    if (id > 0)
+        browser_constructed_sheet((uint32_t)id, text, length);
     heap_free(text);
+    return V_UNDEFINED;
+}
+
+/* adopt(root, ids): the sheets of scripts the document (root 0) or a shadow root adopted */
+static value_t n_adopt(js_t *js, value_t self, int argc, value_t *argv, int magic)
+{
+    (void)self, (void)magic;
+    node_t *root = node_arg(argc, argv, 0);
+    value_t list = arg(argc, argv, 1);
+    uint32_t ids[32], count = 0;
+    int64_t length = is_object(list) ? js_length_of(js, list) : 0;
+    if (length < 0)
+        return V_EXCEPTION;
+    if (length > 0)
+        for (int64_t i = 0; i < length && count < 32; ++i)
+        {
+            value_t v = js_get_index(js, list, (uint32_t)i);
+            if (v == V_EXCEPTION)
+                return v;
+            int32_t id = 0;
+            if (is_int(v))
+                id = int_of(v);
+            if (id > 0)
+                ids[count++] = (uint32_t)id;
+        }
+    browser_adopt(root && root != page_document ? root : 0, ids, count);
     return V_UNDEFINED;
 }
 
@@ -2164,6 +2334,7 @@ static const struct
     {"remove", n_remove, 1, 0},
     {"clone", n_clone, 2, 0},
     {"parse", n_parse, 2, 0},
+    {"shadow", n_shadow, 3, 0},
     {"html", n_html, 2, 0},
     {"text", n_text, 1, 0},
     {"matches", n_matches, 2, 0},
@@ -2184,7 +2355,8 @@ static const struct
     {"scrollOf", n_scroll_of, 3, 0},
     {"sheetLoaded", n_sheet_loaded, 1, 0},
     {"sheetText", n_sheet_text, 2, 0},
-    {"adoptedText", n_adopted_text, 1, 0},
+    {"constructedText", n_constructed_text, 2, 0},
+    {"adopt", n_adopt, 2, 0},
     {"media", n_media, 1, 0},
     {"hit", n_hit, 2, 0},
     {"focus", n_focus, 1, 0},

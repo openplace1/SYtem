@@ -21,10 +21,11 @@
 
 #define WIDTH 908
 #define HEIGHT 678
-#define ADDRESS_CAPACITY 1000u
+#define ADDRESS_CAPACITY 8000u /* reddit asks for scripts by addresses of over 2000 bytes */
+#define MESSAGE_URL_CAPACITY 2000u /* longer addresses go to the loader in shared memory */
 #define BODY_LIMIT (12u * 1024u * 1024u)
 #define FILE_LIMIT (12u * 1024u * 1024u)
-#define SHEET_LIMIT 64u
+#define SHEET_LIMIT 128u
 #define HISTORY_LIMIT 50u
 #define FIELD_CAPACITY 512u
 #define FIND_CAPACITY 64u
@@ -102,16 +103,18 @@ typedef struct
     uint32_t kind;
     uint32_t id;
     uint32_t shm; /* the rest of the request, 0 for a plain GET: loader_extra_t */
-    char url[ADDRESS_CAPACITY + 1];
+    char url[MESSAGE_URL_CAPACITY + 1]; /* empty when the address is in the shared memory */
 } loader_get_t;
+_Static_assert(sizeof(loader_get_t) <= MSG_SIZE_LIMIT, "a request is one message");
 
 /* Shared memory of a request: this header, the method and the header lines, each with a zero
-   byte after it, then the body. */
+   byte after it, the body, then an address too long for the message with a zero byte. */
 typedef struct
 {
     uint32_t method_size;
     uint32_t headers_size;
     uint32_t body_size;
+    uint32_t url_size;
 } loader_extra_t;
 
 typedef struct
@@ -270,6 +273,7 @@ static int loader_main(void)
         /* The method, header lines and body, copied out of the browser's memory */
         http_request_t options = {0};
         uint8_t *extra = 0;
+        const char *long_address = 0;
         if (request.shm)
         {
             uintptr_t address = 0;
@@ -280,6 +284,8 @@ static int loader_main(void)
                 uint32_t room = size - (uint32_t)sizeof(*e);
                 if (size >= sizeof(*e) + 2 && e->method_size < 16 && e->headers_size < room &&
                     e->body_size <= room - e->method_size - e->headers_size - 2 &&
+                    e->url_size < HTTP_PATH_CAPACITY + NET_NAME_CAPACITY &&
+                    e->url_size <= room - e->method_size - e->headers_size - 2 - e->body_size &&
                     (extra = heap_alloc(room + 1)))
                 {
                     memcpy(extra, e + 1, room);
@@ -290,11 +296,17 @@ static int loader_main(void)
                     options.headers = (const char *)extra + e->method_size + 1;
                     options.body = extra + e->method_size + e->headers_size + 2;
                     options.body_size = e->body_size;
+                    if (e->url_size)
+                    {
+                        char *long_url = (char *)options.body + e->body_size;
+                        long_url[e->url_size] = 0;
+                        long_address = long_url;
+                    }
                 }
                 (void)app_api->shm_unmap(request.shm);
             }
         }
-        if (!http_parse_url(request.url, &url))
+        if (!http_parse_url(long_address ? long_address : request.url, &url))
             answer.result = HTTP_BAD_URL;
         else
         {
@@ -347,6 +359,7 @@ typedef struct
     uint32_t sum; /* of the text of a style element, to see when scripts change it */
     uint32_t raw_size;
     bool told; /* its link element got load or error */
+    bool shadow; /* of a link element in a shadow tree: its scope reads it, not the document */
 } sheet_t;
 
 typedef struct
@@ -986,6 +999,13 @@ static bool resolve(const char *reference, char *out, uint32_t capacity)
     return true;
 }
 
+/* The address a script or style sheet comes from, in page memory of its own length */
+static char *resolved_copy(const char *reference)
+{
+    static char url[ADDRESS_CAPACITY + 1];
+    return resolve(reference, url, sizeof(url)) ? page_text(url, text_length(url)) : 0;
+}
+
 /* The loader */
 
 static uint32_t now_ms(void);
@@ -1229,13 +1249,15 @@ static bool send_hop(uint8_t why)
     message.kind = LOADER_GET;
     message.id = next_request++;
     message.shm = 0;
-    text_copy(message.url, outgoing.url, sizeof(message.url));
-    if (!text_same(outgoing.method, "GET") || own || cookie_length || outgoing.body_size)
+    uint32_t url_length = text_length(outgoing.url);
+    uint32_t url_size = url_length > MESSAGE_URL_CAPACITY ? url_length : 0;
+    text_copy(message.url, url_size ? "" : outgoing.url, sizeof(message.url));
+    if (!text_same(outgoing.method, "GET") || own || cookie_length || outgoing.body_size || url_size)
     {
         uint32_t method_size = text_length(outgoing.method);
         uint32_t headers_size = own + (cookie_length ? cookie_length + 10 : 0);
-        uint32_t size =
-            (uint32_t)sizeof(loader_extra_t) + method_size + headers_size + 2 + outgoing.body_size;
+        uint32_t size = (uint32_t)sizeof(loader_extra_t) + method_size + headers_size + 2 +
+                        outgoing.body_size + url_size + 1;
         uintptr_t address = 0;
         int32_t id = app_api->shm_create(size, loader_pid, &address);
         if (id <= 0 || !address)
@@ -1244,6 +1266,7 @@ static bool send_hop(uint8_t why)
         extra->method_size = method_size;
         extra->headers_size = headers_size;
         extra->body_size = outgoing.body_size;
+        extra->url_size = url_size;
         char *p = (char *)(extra + 1);
         memcpy(p, outgoing.method, method_size + 1);
         p += method_size + 1;
@@ -1257,6 +1280,9 @@ static bool send_hop(uint8_t why)
         *p++ = '\0';
         if (outgoing.body_size)
             memcpy(p, outgoing.body, outgoing.body_size);
+        p += outgoing.body_size;
+        memcpy(p, outgoing.url, url_size);
+        p[url_size] = '\0';
         outgoing.shm = (uint32_t)id;
         message.shm = (uint32_t)id;
     }
@@ -1555,16 +1581,259 @@ void browser_sheet_override(const node_t *node, const char *text, uint32_t size)
     browser_dom_changed();
 }
 
-/* The sheets of document.adoptedStyleSheets as one text, after all others */
-static const char *adopted_text;
-static uint32_t adopted_size, adopted_serial;
-
-void browser_adopted_sheets(const char *text, uint32_t size)
+/* Sheets of scripts by their numbers, their texts in page memory */
+typedef struct
 {
-    adopted_text = size ? page_text(text, size) : 0;
-    adopted_size = adopted_text ? size : 0;
-    ++adopted_serial;
+    uint32_t id;
+    const char *text;
+    uint32_t size;
+} constructed_t;
+static constructed_t *constructed; /* heap */
+static uint32_t constructed_count, constructed_capacity;
+
+/* The sheets the document (root 0) and shadow roots adopted */
+#define ADOPT_LIMIT 32u
+typedef struct
+{
+    const node_t *root;
+    uint32_t count;
+    uint32_t ids[ADOPT_LIMIT];
+} adopting_t;
+static adopting_t *adopting; /* heap */
+static uint32_t adopting_count, adopting_capacity;
+
+static const constructed_t *constructed_of(uint32_t id)
+{
+    for (uint32_t i = 0; i < constructed_count; ++i)
+        if (constructed[i].id == id)
+            return &constructed[i];
+    return 0;
+}
+
+void browser_constructed_sheet(uint32_t id, const char *text, uint32_t size)
+{
+    constructed_t *c = (constructed_t *)constructed_of(id);
+    bool same = c && c->size == size;
+    for (uint32_t i = 0; same && i < size; ++i)
+        same = c->text[i] == text[i];
+    if (same)
+        return; /* the same text keeps its copy, so scopes stay as they were */
+    if (!c)
+    {
+        if (constructed_count == constructed_capacity)
+        {
+            uint32_t capacity = constructed_capacity ? constructed_capacity * 2 : 64;
+            constructed_t *larger = heap_resize(constructed, capacity * sizeof(constructed_t));
+            if (!larger)
+                return;
+            constructed = larger;
+            constructed_capacity = capacity;
+        }
+        c = &constructed[constructed_count++];
+        c->id = id;
+    }
+    c->text = size ? page_text(text, size) : 0;
+    c->size = c->text ? size : 0;
     browser_dom_changed();
+}
+
+static const adopting_t *adopted_by(const node_t *root)
+{
+    for (uint32_t i = 0; i < adopting_count; ++i)
+        if (adopting[i].root == root)
+            return &adopting[i];
+    return 0;
+}
+
+void browser_adopt(const node_t *root, const uint32_t *ids, uint32_t count)
+{
+    adopting_t *a = (adopting_t *)adopted_by(root);
+    if (!a && !count)
+        return;
+    if (!a)
+    {
+        if (adopting_count == adopting_capacity)
+        {
+            uint32_t capacity = adopting_capacity ? adopting_capacity * 2 : 64;
+            adopting_t *larger = heap_resize(adopting, capacity * sizeof(adopting_t));
+            if (!larger)
+                return;
+            adopting = larger;
+            adopting_capacity = capacity;
+        }
+        a = &adopting[adopting_count++];
+        a->root = root;
+    }
+    a->count = count < ADOPT_LIMIT ? count : ADOPT_LIMIT;
+    memcpy(a->ids, ids, a->count * sizeof(uint32_t));
+    if (!a->count)
+        *a = adopting[--adopting_count];
+    browser_dom_changed();
+}
+
+/* Scopes: the sheets of the trees of shadow roots, in the order the cascade reads them. A
+   scope is made once for the sheets it has and stays until the page goes, so that the many
+   shadow roots of one kind of element share its rules, parsed once. */
+#define SCOPE_MEMBERS 24u
+typedef struct
+{
+    uint32_t count;
+    const char *text[SCOPE_MEMBERS];
+    uint32_t size[SCOPE_MEMBERS];
+    const char *base[SCOPE_MEMBERS];
+} scope_t;
+static scope_t *scopes; /* heap */
+static uint32_t scope_total, scope_parsed, scope_capacity;
+
+/* The texts of style elements of shadow trees, so that the same text is one copy */
+#define SHADOW_TEXT_LIMIT 512u
+typedef struct
+{
+    uint32_t sum, raw;
+    const char *media;
+    const char *text;
+    uint32_t size;
+} shadow_text_t;
+static shadow_text_t shadow_texts[SHADOW_TEXT_LIMIT];
+static unsigned shadow_text_count, shadow_text_next;
+
+static void scopes_forget(void)
+{
+    heap_free(scopes);
+    scopes = 0;
+    scope_total = scope_parsed = scope_capacity = 0;
+    shadow_text_count = shadow_text_next = 0;
+}
+
+static uint32_t style_sum(const node_t *node, uint32_t *size);
+static char *style_text(const node_t *node, uint32_t *size, uint32_t *sum, uint32_t *raw_size);
+
+static const char *shadow_style(const node_t *node, uint32_t *size)
+{
+    uint32_t raw, sum = style_sum(node, &raw);
+    const sheet_override_t *o = override_of(node, sum, raw);
+    if (o)
+    {
+        *size = o->size;
+        return o->text;
+    }
+    const char *media = node_attribute(node, atom_lower("media", 5));
+    for (unsigned i = 0; i < shadow_text_count; ++i)
+    {
+        const shadow_text_t *t = &shadow_texts[i];
+        if (t->sum == sum && t->raw == raw && text_same(t->media ? t->media : "", media ? media : ""))
+        {
+            *size = t->size;
+            return t->text;
+        }
+    }
+    uint32_t used, sum_again, raw_again;
+    char *text = style_text(node, &used, &sum_again, &raw_again);
+    if (!text)
+        return 0;
+    sheet_t sheet = {.media = media};
+    sheet_set(&sheet, text, used);
+    unsigned at = shadow_text_count < SHADOW_TEXT_LIMIT ? shadow_text_count++
+                                                        : shadow_text_next++ % SHADOW_TEXT_LIMIT;
+    shadow_texts[at] = (shadow_text_t){sum, raw, media, sheet.text, sheet.size};
+    *size = sheet.size;
+    return sheet.text;
+}
+
+static void scope_add(scope_t *s, const char *text, uint32_t size, const char *base)
+{
+    if (text && size && s->count < SCOPE_MEMBERS)
+    {
+        s->text[s->count] = text;
+        s->size[s->count] = size;
+        s->base[s->count] = base;
+        ++s->count;
+    }
+}
+
+static uint16_t scope_for(const scope_t *want)
+{
+    if (!want->count)
+        return SCOPE_NONE;
+    for (uint32_t i = 0; i < scope_total; ++i)
+    {
+        const scope_t *s = &scopes[i];
+        bool same = s->count == want->count;
+        for (uint32_t k = 0; k < s->count && same; ++k)
+            same = s->text[k] == want->text[k] && s->size[k] == want->size[k] &&
+                   s->base[k] == want->base[k];
+        if (same)
+            return (uint16_t)(i + 1);
+    }
+    if (scope_total + 1 >= SCOPE_NONE)
+        return SCOPE_NONE;
+    if (scope_total == scope_capacity)
+    {
+        uint32_t capacity = scope_capacity ? scope_capacity * 2 : 32;
+        scope_t *larger = heap_resize(scopes, capacity * sizeof(scope_t));
+        if (!larger)
+            return SCOPE_NONE;
+        scopes = larger;
+        scope_capacity = capacity;
+    }
+    scopes[scope_total++] = *want;
+    return (uint16_t)scope_total;
+}
+
+static node_t *next_inside(node_t *node, const node_t *top);
+
+static node_t *after_inside(node_t *node, const node_t *top)
+{
+    while (node != top && !node->next)
+        node = node->parent;
+    return node == top ? 0 : node->next;
+}
+
+/* Every shadow root of the page gets the scope of the sheets of its tree */
+static void assign_scopes(void)
+{
+    for (node_t *root = document; root; root = node_walk_next(root, 0))
+    {
+        if (!node_is_shadow_root(root))
+            continue;
+        scope_t want;
+        want.count = 0;
+        for (node_t *m = root->first; m;)
+        {
+            bool skip = false;
+            if (m->type == NODE_ELEMENT && !m->foreign && m->tag == TAG_TEMPLATE)
+                skip = true;
+            else if (m->type == NODE_ELEMENT && !m->foreign && m->tag == TAG_STYLE)
+            {
+                skip = true;
+                uint32_t size = 0;
+                const char *text = shadow_style(m, &size);
+                scope_add(&want, text, size, 0);
+            }
+            else if (m->type == NODE_ELEMENT && !m->foreign && m->tag == TAG_LINK)
+                for (unsigned i = 0; i < sheet_count; ++i)
+                    if (sheets[i].node == m && sheets[i].text)
+                        scope_add(&want, sheets[i].text, sheets[i].size, sheets[i].url);
+            m = skip ? after_inside(m, root) : next_inside(m, root);
+        }
+        const adopting_t *a = adopted_by(root);
+        for (uint32_t k = 0; a && k < a->count; ++k)
+        {
+            const constructed_t *c = constructed_of(a->ids[k]);
+            if (c)
+                scope_add(&want, c->text, c->size, 0);
+        }
+        root->scope = scope_for(&want);
+    }
+}
+
+static void adopted_forget(void)
+{
+    heap_free(constructed);
+    heap_free(adopting);
+    constructed = 0;
+    adopting = 0;
+    constructed_count = constructed_capacity = adopting_count = adopting_capacity = 0;
 }
 
 /* The text of a sheet for the CSSOM: of a link element as it came, or what scripts put into a
@@ -1613,8 +1882,12 @@ static void collect_sheets(void)
     for (node_t *node = document; node;)
     {
         bool skip = false;
-        if (node->type == NODE_ELEMENT && node->tag == TAG_STYLE && !node->foreign &&
-            sheet_count < SHEET_LIMIT)
+        bool shadow = node_tree_host(node) != 0;
+        if (node->type == NODE_ELEMENT && !node->foreign &&
+            (node->tag == TAG_TEMPLATE || (node->tag == TAG_STYLE && shadow)))
+            skip = true; /* inert, or read by the scope of its shadow tree */
+        else if (node->type == NODE_ELEMENT && node->tag == TAG_STYLE && !node->foreign &&
+                 sheet_count < SHEET_LIMIT)
         {
             uint32_t used, sum, raw;
             char *text = style_text(node, &used, &sum, &raw);
@@ -1635,24 +1908,16 @@ static void collect_sheets(void)
             if (relation && target && *target && token_in(relation, "stylesheet") &&
                 !token_in(relation, "alternate") && !node_attribute(node, disabled))
             {
-                char *url = page_alloc(ADDRESS_CAPACITY + 1);
-                if (url && resolve(target, url, ADDRESS_CAPACITY + 1) &&
-                    sheet_insert(sheet_count, url, node_attribute(node, media)))
+                char *url = resolved_copy(target);
+                if (url && sheet_insert(sheet_count, url, node_attribute(node, media)))
                 {
                     sheets[sheet_count - 1].wanted = true;
                     sheets[sheet_count - 1].node = node;
+                    sheets[sheet_count - 1].shadow = shadow;
                 }
             }
         }
-        if (node->first && !skip)
-            node = node->first;
-        else
-        {
-            while (node && !node->next)
-                node = node->parent;
-            if (node)
-                node = node->next;
-        }
+        node = skip ? node_walk_after(node, 0) : node_walk_next(node, 0);
     }
 }
 
@@ -1670,8 +1935,8 @@ static void sheet_imports(unsigned index, const char *sheet_url)
     bool web = web_address(sheet_url) && http_parse_url(sheet_url, &sheet_base);
     while ((p = next_import(p, end, url, sizeof(url))) != 0)
     {
-        char *full = page_alloc(ADDRESS_CAPACITY + 1);
-        if (!full || !url[0])
+        char *full = 0;
+        if (!url[0])
             continue;
         if (web)
         {
@@ -1682,9 +1947,11 @@ static void sheet_imports(unsigned index, const char *sheet_url)
             http_format_url(&target, text, sizeof(text));
             if (text_length(text) > ADDRESS_CAPACITY)
                 continue;
-            text_copy(full, text, ADDRESS_CAPACITY + 1);
+            full = page_text(text, text_length(text));
         }
-        else if (!resolve(url, full, ADDRESS_CAPACITY + 1))
+        else
+            full = resolved_copy(url);
+        if (!full)
             continue;
         node_t *owner = sheets[at].node;
         if (!sheet_insert(at, full, 0))
@@ -1869,10 +2136,12 @@ static bool script_engine(void)
        minute and more): it draws nothing, and its page ends its process with kill */
     /* Big pages get more when the machine has it */
     uint32_t memory = SCRIPT_MEMORY;
-    system_stats_t stats;
+    system_stats_t stats = {0};
     if (app_api->system_stats(&stats) && stats.free_kib / 2u > memory / 1024u)
         memory = stats.free_kib / 2u >= SCRIPT_MEMORY_MOST / 1024u ? SCRIPT_MEMORY_MOST
                                                                    : stats.free_kib / 2u * 1024u;
+    dev_log("JSMEM free KiB", 0, stats.free_kib);
+    dev_log("JSMEM limit KiB", 0, memory / 1024u);
     page_js = js_new(&host, memory, browser_is_worker() ? 0 : SCRIPT_TIME_MS);
     if (!page_js)
         return false;
@@ -2049,8 +2318,8 @@ static void collect_scripts(void)
                 }
                 else if (target)
                 {
-                    char *url = page_alloc(ADDRESS_CAPACITY + 1);
-                    if (*target && url && resolve(target, url, ADDRESS_CAPACITY + 1))
+                    char *url = *target ? resolved_copy(target) : 0;
+                    if (url)
                     {
                         script->url = url;
                         script->wanted = true;
@@ -2219,13 +2488,10 @@ static void open_console(void);
 
 /* Pages */
 
+/* The next node in shadow-including tree order: shadow trees count as part of the page */
 static node_t *next_node(node_t *node)
 {
-    if (node->first)
-        return node->first;
-    while (node && !node->next)
-        node = node->parent;
-    return node ? node->next : 0;
+    return node_walk_next(node, 0);
 }
 
 /* The node after node in document order inside the element top; 0 at the end of top. */
@@ -2287,8 +2553,8 @@ static void reset_page(void)
     sheet_count = 0;
     override_count = 0;
     posted_clear();
-    adopted_text = 0;
-    adopted_size = 0;
+    adopted_forget();
+    scopes_forget();
     focus_node = 0;
     hover_link = 0;
     pressed_node = 0;
@@ -2298,6 +2564,8 @@ static void reset_page(void)
     layout_width = -1;
     refresh_at = 0;
     title[0] = '\0';
+    /* What the old page used goes back to the system, not only to this heap */
+    heap_give_back();
 }
 
 /* Text for the window title and dialogs: the desktop draws UTF-8, so whole characters are
@@ -3586,8 +3854,30 @@ static bool resolve_from(const char *sheet, const char *reference, char *out, ui
     return path_normalize(folder, reference, out) && text_length(out) < capacity;
 }
 
-/* The elements with background pictures get the numbers of their pictures; after styling,
-   in page memory of the view. */
+/* The number of a picture by its address (from 1), a new one added; 0 when it cannot be kept */
+static uint16_t picture_number(const char *base, const char *address)
+{
+    static char url[ADDRESS_CAPACITY + 1];
+    if (!resolve_from(base, address, url, sizeof(url)))
+        return 0;
+    uint32_t index = 0;
+    while (index < image_count && !text_same(images[index].url, url))
+        ++index;
+    if (index == image_count)
+    {
+        /* Kept outside the view's memory, as the pictures stay over layouts */
+        page_view(false);
+        const char *kept = page_text(url, text_length(url));
+        page_view(true);
+        if (image_count == image_capacity || !kept)
+            return 0;
+        images[image_count++] = (image_t){.url = kept};
+    }
+    return (uint16_t)(index + 1);
+}
+
+/* The elements with background or mask pictures get the numbers of their pictures; after
+   styling, in page memory of the view. */
 static void collect_backdrops(void)
 {
     backdrop_nodes = 0;
@@ -3595,33 +3885,23 @@ static void collect_backdrops(void)
     uint32_t count = 0;
     for (node_t *node = document; node; node = next_node(node))
     {
-        node->backdrop = 0;
-        count += node->type == NODE_ELEMENT && node->style && node->style->background_image;
+        node->backdrop = node->maskdrop = 0;
+        count += node->type == NODE_ELEMENT && node->style &&
+                 (node->style->background_image || node->style->mask_image);
     }
     if (!count || !images || !(backdrop_nodes = page_alloc(count * (uint32_t)sizeof(node_t *))))
         return;
-    static char url[ADDRESS_CAPACITY + 1];
     for (node_t *node = document; node; node = next_node(node))
     {
         const style_t *style = node->type == NODE_ELEMENT ? node->style : 0;
-        if (!style || !style->background_image ||
-            !resolve_from(style->background_base, style->background_image, url, sizeof(url)))
+        if (!style)
             continue;
-        uint32_t index = 0;
-        while (index < image_count && !text_same(images[index].url, url))
-            ++index;
-        if (index == image_count)
-        {
-            /* Kept outside the view's memory, as the pictures stay over layouts */
-            page_view(false);
-            const char *kept = page_text(url, text_length(url));
-            page_view(true);
-            if (image_count == image_capacity || !kept)
-                continue;
-            images[image_count++] = (image_t){.url = kept};
-        }
-        node->backdrop = (uint16_t)(index + 1);
-        backdrop_nodes[backdrop_node_count++] = node;
+        if (style->background_image)
+            node->backdrop = picture_number(style->background_base, style->background_image);
+        if (style->mask_image)
+            node->maskdrop = picture_number(style->mask_base, style->mask_image);
+        if (node->backdrop || node->maskdrop)
+            backdrop_nodes[backdrop_node_count++] = node;
     }
 }
 
@@ -3643,6 +3923,7 @@ static void layout_now(void)
     uint32_t perf_start = app_api->milliseconds();
     if (dom_dirty)
         dom_refresh();
+    assign_scopes();
     uint32_t perf_refreshed = app_api->milliseconds();
     int32_t width = view->area.w > 64 ? view->area.w : 64;
     int32_t height = viewport_height();
@@ -3657,7 +3938,8 @@ static void layout_now(void)
                          zoom,
                          (uint8_t)(settings.serif ? FAMILY_SERIF : FAMILY_SANS),
                          settings.styles,
-                         settings.scripts};
+                         settings.scripts,
+                         gui_settings.anim_speed == 0};
     /* The rules are made again only when the sheets or the window changed */
     static css_media_t parsed_media;
     static struct
@@ -3685,8 +3967,9 @@ static void layout_now(void)
         if (ua_sheet)
             css_add_sheet(ua_sheet, ua_size, ORIGIN_UA, 0);
         for (unsigned i = 0; i < sheet_count && settings.styles; ++i)
-            if (sheets[i].text)
+            if (sheets[i].text && !sheets[i].shadow)
                 css_add_sheet(sheets[i].text, sheets[i].size, ORIGIN_AUTHOR, sheets[i].url);
+        scope_parsed = 0;
         page_view(true);
         parsed_media = media;
         parsed_ua = ua_sheet;
@@ -3698,6 +3981,17 @@ static void layout_now(void)
             parsed[i].url = sheets[i].url;
         }
     }
+    /* Scopes made since the rules were: their sheets are added to them */
+    if (scope_parsed < scope_total && settings.styles)
+    {
+        page_sheets();
+        for (uint32_t i = scope_parsed; i < scope_total; ++i)
+            for (uint32_t k = 0; k < scopes[i].count; ++k)
+                css_add_scoped_sheet(scopes[i].text[k], scopes[i].size[k], ORIGIN_AUTHOR,
+                                     scopes[i].base[k], (uint16_t)(i + 1));
+        page_view(true);
+    }
+    scope_parsed = scope_total;
     uint32_t perf_sheets = app_api->milliseconds();
     css_set_state(hover_element, active_element, focused(), target_element);
     css_style_document(document);
@@ -3730,9 +4024,9 @@ static void layout_now(void)
     for (uint32_t i = 0; i < backdrop_node_count; ++i)
     {
         node_t *node = backdrop_nodes[i];
-        image_t *image = &images[node->backdrop - 1];
-        if (node->box && image->state == IMAGE_IDLE)
-            image->state = IMAGE_WANTED;
+        for (uint16_t number = node->backdrop, k = 0; k < 2; number = node->maskdrop, ++k)
+            if (number && node->box && images[number - 1].state == IMAGE_IDLE)
+                images[number - 1].state = IMAGE_WANTED;
     }
     if (root && page_web)
         frames_update(document);
@@ -4953,6 +5247,13 @@ static const picture_t *backdrop_pixels(const node_t *node, int32_t width, int32
     return scaled_pixels(backdrop_of(node), width, height);
 }
 
+/* Set as paint_mask */
+static const picture_t *mask_pixels(const node_t *node, int32_t width, int32_t height)
+{
+    image_t *image = node->maskdrop && node->maskdrop <= image_count ? &images[node->maskdrop - 1] : 0;
+    return scaled_pixels(image, width, height);
+}
+
 static void free_images(void)
 {
     for (uint32_t i = 0; i < image_count; ++i)
@@ -5069,17 +5370,20 @@ static bool next_image(uint32_t *index)
     for (uint32_t i = 0; i < backdrop_node_count; ++i)
     {
         const node_t *node = backdrop_nodes[i];
-        if (images[node->backdrop - 1].state != IMAGE_WANTED)
-            continue;
-        const box_t *box = node->box;
-        if (box && box->y < bottom && box->y + box->h > top)
+        for (uint16_t number = node->backdrop, k = 0; k < 2; number = node->maskdrop, ++k)
         {
-            *index = node->backdrop - 1u;
-            return true;
+            if (!number || images[number - 1].state != IMAGE_WANTED)
+                continue;
+            const box_t *box = node->box;
+            if (box && box->y < bottom && box->y + box->h > top)
+            {
+                *index = number - 1u;
+                return true;
+            }
+            if (!any)
+                *index = number - 1u;
+            any = true;
         }
-        if (!any)
-            *index = node->backdrop - 1u;
-        any = true;
     }
     return any;
 }
@@ -5174,7 +5478,7 @@ static void image_shown(uint32_t index)
     }
     /* Background pictures take no room: they are only drawn */
     for (uint32_t i = 0; i < backdrop_node_count && !relayout_wanted; ++i)
-        if (backdrop_nodes[i]->backdrop == index + 1)
+        if (backdrop_nodes[i]->backdrop == index + 1 || backdrop_nodes[i]->maskdrop == index + 1)
             repaint_node(backdrop_nodes[i]);
 }
 
@@ -5182,14 +5486,29 @@ static void image_shown(uint32_t index)
    their address, as tasks of their own */
 static bool pictures_changed;
 
+/* Events for the page from the loop (load of pictures and sheets, animations) go out for
+   DISPATCH_BUDGET_MS at most a turn, the rest at the next ones: pages whose handlers take long
+   for each of many pictures would keep the window from its user meanwhile */
+#define DISPATCH_BUDGET_MS 50u
+static bool dispatch_budget_over(uint32_t started)
+{
+    return app_api->milliseconds() - started >= DISPATCH_BUDGET_MS;
+}
+
 static void tell_pictures(void)
 {
     /* After scripts changed the page, the list of img elements is made again first */
     if (!pictures_changed || !page_dom || dom_busy() || dom_dirty)
         return;
     pictures_changed = false;
+    uint32_t started = app_api->milliseconds();
     for (uint32_t i = 0; i < image_node_count; ++i)
     {
+        if (dispatch_budget_over(started))
+        {
+            pictures_changed = true; /* the rest at the next turn */
+            return;
+        }
         node_t *node = image_nodes[i];
         uint16_t picture = node->picture;
         if (!picture || node->picture_told == picture || node->tag != TAG_IMG)
@@ -5198,7 +5517,10 @@ static void tell_pictures(void)
         if (state != IMAGE_READY && state != IMAGE_FAILED)
             continue;
         node->picture_told = picture;
+        uint32_t handler_started = app_api->milliseconds();
+        profile_start();
         dom_dispatch(node, state == IMAGE_READY ? "load" : "error", 0);
+        profile_end(handler_started);
     }
 }
 
@@ -5208,7 +5530,8 @@ static void tell_sheets(void)
 {
     if (!page_dom || dom_busy() || dom_dirty)
         return;
-    for (unsigned i = 0; i < sheet_count; ++i)
+    uint32_t started = app_api->milliseconds();
+    for (unsigned i = 0; i < sheet_count && !dispatch_budget_over(started); ++i)
     {
         sheet_t *sheet = &sheets[i];
         if (sheet->told || !sheet->node || !sheet->url || sheet->imported ||
@@ -5334,7 +5657,7 @@ static unsigned script_turns;
 
 static void fetch_next_image(void)
 {
-    uint32_t index;
+    uint32_t index = 0;
     for (;;)
     {
         bool picture_turn = script_turns >= 2;
@@ -5376,6 +5699,7 @@ static void fetch_next_image(void)
             {
                 if (request(image->url, WAIT_IMAGE))
                 {
+                    dev_log("IMGREQ", image->url, index);
                     script_turns = 0;
                     waiting_image = index;
                     announce_done = true;
@@ -5436,7 +5760,10 @@ static void font_answer(const loader_body_t *body, const uint8_t *data)
 
 static void image_answer(const loader_body_t *body, const uint8_t *data)
 {
+    uint32_t started = app_api->milliseconds();
+    dev_log("IMGGOT bytes", images[waiting_image].url, body->body_size);
     image_take(waiting_image, body->status < 400 ? data : 0, body->body_size);
+    dev_log("IMGTOOK ms", 0, app_api->milliseconds() - started);
     fetch_next_image();
 }
 
@@ -6569,7 +6896,7 @@ static void zoom_step(int direction)
 
 static node_t *link_at(node_t *node)
 {
-    for (; node; node = node->parent)
+    for (; node; node = node_flat_parent(node))
         if (node->type == NODE_ELEMENT && node->tag == TAG_A && !node->foreign &&
             attribute(node, "href"))
             return node;
@@ -6584,7 +6911,7 @@ static bool is_label(const node_t *node)
 
 static node_t *control_at(node_t *node)
 {
-    for (; node; node = node->parent)
+    for (; node; node = node_flat_parent(node))
         if (control_kind(node) ||
             (node->type == NODE_ELEMENT && node->tag == TAG_SUMMARY && node->parent &&
              node->parent->tag == TAG_DETAILS) ||
@@ -7331,9 +7658,7 @@ static void menu_at(int x, int y)
 
 static bool in_document(const node_t *node)
 {
-    while (node && node->parent)
-        node = node->parent;
-    return node && node == document;
+    return node && node_top(node) == document;
 }
 
 static node_t *focused(void)
@@ -7829,7 +8154,11 @@ static void refresh_sheets(void)
     for (node_t *node = document; node && count < SHEET_LIMIT;)
     {
         bool skip = false;
-        if (node->type == NODE_ELEMENT && node->tag == TAG_STYLE && !node->foreign)
+        bool shadow = node_tree_host(node) != 0;
+        if (node->type == NODE_ELEMENT && !node->foreign &&
+            (node->tag == TAG_TEMPLATE || (node->tag == TAG_STYLE && shadow)))
+            skip = true; /* inert, or read by the scope of its shadow tree */
+        else if (node->type == NODE_ELEMENT && node->tag == TAG_STYLE && !node->foreign)
         {
             skip = true;
             uint32_t size, sum = style_sum(node, &size);
@@ -7889,37 +8218,22 @@ static void refresh_sheets(void)
                                            .url = url,
                                            .media = node_attribute(node, media),
                                            .wanted = true,
-                                           .late = true};
+                                           .late = true,
+                                           .shadow = shadow};
                 sheets_late = true;
                 changed = true;
             }
         }
-        if (node->first && !skip)
-            node = node->first;
-        else
-        {
-            while (node && !node->next)
-                node = node->parent;
-            if (node)
-                node = node->next;
-        }
+        node = skip ? node_walk_after(node, 0) : node_walk_next(node, 0);
     }
-    if (adopted_text && count < SHEET_LIMIT)
+    /* document.adoptedStyleSheets: known by the document node and no address */
+    const adopting_t *a = adopted_by(0);
+    for (uint32_t k = 0; a && k < a->count && count < SHEET_LIMIT; ++k)
     {
-        /* Its sheet is known by the document node and no address */
-        unsigned i = 0;
-        while (i < sheet_count && !(sheets[i].node == document && !sheets[i].url))
-            ++i;
-        if (i < sheet_count && sheets[i].sum == adopted_serial)
-            fresh[count++] = sheets[i];
-        else
-        {
-            sheet_t *sheet = &fresh[count++];
-            *sheet = (sheet_t){.node = document};
-            sheet_set(sheet, adopted_text, adopted_size);
-            sheet->sum = adopted_serial;
-            changed = true;
-        }
+        const constructed_t *c = constructed_of(a->ids[k]);
+        if (!c || !c->text)
+            continue;
+        fresh[count++] = (sheet_t){.node = document, .text = c->text, .size = c->size};
     }
     for (unsigned i = 0; i < sheet_count && !changed; ++i)
         changed = i >= count || sheets[i].node != fresh[i].node || sheets[i].text != fresh[i].text;
@@ -9126,7 +9440,9 @@ static void animate(uint32_t now)
     const char *type;
     char name[64];
     uint32_t elapsed;
-    while (!dom_busy() && anim_event(&target, &type, name, sizeof(name), &elapsed))
+    uint32_t started = app_api->milliseconds();
+    while (!dom_busy() && !dispatch_budget_over(started) &&
+           anim_event(&target, &type, name, sizeof(name), &elapsed))
         if (page_dom)
         {
             dom_event_t event = {.key = name, .key_code = elapsed};
@@ -9323,6 +9639,7 @@ int main(int argc, char **argv)
     paint_video_draw = video_draw;
     paint_video_progress = video_progress;
     paint_background = backdrop_pixels;
+    paint_mask = mask_pixels;
     gui_spec_t spec = {.title = "Browser",
                        .width = WIDTH,
                        .height = HEIGHT,

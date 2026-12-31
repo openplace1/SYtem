@@ -24,8 +24,8 @@ not a theme on top of something else.
 - **Desktop**: a compositor with Liquid Glass (refraction, blur, shine), animations, virtual
   desktops, a lock screen and settings for nearly everything. The desktop and every window
   program run in Ring 3.
-- **Browser**: HTML and CSS (flexbox, grid, transforms, animations), SVG, its own JavaScript
-  engine (ES2020+, modules, workers), PNG, JPEG, GIF and WebP pictures, H.264 and AAC video.
+- **Browser**: HTML and CSS (flexbox, grid, transforms, animations), Shadow DOM and web
+  components, SVG, its own JavaScript engine (ES2020+, modules, workers), PNG, JPEG, GIF and WebP pictures, H.264 and AAC video.
 - **Apps**: files, terminal, notepad, paint, player, settings, disks, the installer and more;
   more apps in **SYStore**, signed and served from
   [openplace1/SYStore](https://github.com/openplace1/SYStore).
@@ -45,8 +45,8 @@ automated tests on the host and in QEMU.
 ## Build and run
 
 On Arch Linux the build needs `make`, `gcc`, `nasm`, `grub`, `libisoburn`, `mtools`,
-`dosfstools`, `qemu-system-x86`, `python`, `noto-fonts` and `noto-fonts-emoji`; the full list
-is in [docs/budowanie.md](docs/budowanie.md).
+`dosfstools`, `qemu-system-x86`, `python`, `python-numpy`, `python-pillow`, `noto-fonts` and
+`noto-fonts-emoji`; the full list is in [docs/budowanie.md](docs/budowanie.md).
 
 ```sh
 make run-demo                 # build everything and start it in QEMU with the demo disk

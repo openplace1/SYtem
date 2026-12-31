@@ -4,7 +4,7 @@
 /* HTML into nodes, after the HTML standard but simpler: implied html, head, body and tbody,
    the usual implied end tags (p, li, dd, dt, option, table parts), tables that take only table
    parts (other content goes before the table), and end tags that close the nearest open element
-   of their name within its scope. Comments and doctypes are dropped. */
+   of their name within its scope. Doctypes are dropped; comments, bogus ones too, stay. */
 
 #define STACK_LIMIT 512u
 #define ENTITY_NAME_LIMIT 32u
@@ -613,6 +613,18 @@ static const char *read_comment(const char *p, const char *end)
     return stop < end ? stop + 3 : end;
 }
 
+/* "<?...>", "<!...>" that is not a comment, a doctype or CDATA, and "</" with no letter after
+   it are bogus comments: their text up to the next ">" is a comment, as in other browsers
+   (lit marks the places of its parts with "<?lit$...$>") */
+static const char *read_bogus(const char *p, const char *end, uint32_t skip)
+{
+    const char *start = p + skip, *stop = start;
+    while (stop < end && *stop != '>')
+        ++stop;
+    add_comment(start, (uint32_t)(stop - start));
+    return stop < end ? stop + 1 : end;
+}
+
 static void set_identity(node_t *node)
 {
     node->id = 0;
@@ -650,6 +662,34 @@ static void set_identity(node_t *node)
             ++p;
         if (p > start)
             node->classes[node->class_count++] = atom(start, (uint32_t)(p - start));
+    }
+}
+
+/* The names of SVG attributes with capitals, which the tokenizer made small (HTML's table of
+   adjusted SVG attributes): getAttribute("viewBox") finds them as in other browsers */
+static void svg_attribute_case(node_t *node)
+{
+    static const char *const names[] = {
+        "attributeName", "attributeType", "baseFrequency", "baseProfile", "calcMode", "clipPathUnits",
+        "diffuseConstant", "edgeMode", "filterUnits", "glyphRef", "gradientTransform", "gradientUnits",
+        "kernelMatrix", "kernelUnitLength", "keyPoints", "keySplines", "keyTimes", "lengthAdjust",
+        "limitingConeAngle", "markerHeight", "markerUnits", "markerWidth", "maskContentUnits",
+        "maskUnits", "numOctaves", "pathLength", "patternContentUnits", "patternTransform",
+        "patternUnits", "pointsAtX", "pointsAtY", "pointsAtZ", "preserveAlpha", "preserveAspectRatio",
+        "primitiveUnits", "refX", "refY", "repeatCount", "repeatDur", "requiredExtensions",
+        "requiredFeatures", "specularConstant", "specularExponent", "spreadMethod", "startOffset",
+        "stdDeviation", "stitchTiles", "surfaceScale", "systemLanguage", "tableValues", "targetX",
+        "targetY", "textLength", "viewBox", "viewTarget", "xChannelSelector", "yChannelSelector",
+        "zoomAndPan"};
+    for (attribute_t *a = node->attributes; a; a = a->next)
+    {
+        uint32_t length = text_size(a->name);
+        for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+            if (text_size(names[i]) == length && same_nocase(names[i], length, a->name))
+            {
+                a->name = atom(names[i], length);
+                break;
+            }
     }
 }
 
@@ -802,6 +842,9 @@ static void start_tag(const char *name, attribute_t *attributes, bool self_closi
         return;
     node->attributes = attributes;
     node->foreign = foreign || tag == TAG_SVG || tag == TAG_MATH;
+    node_mark_custom(node);
+    if (node->foreign)
+        svg_attribute_case(node);
     set_identity(node);
     parent = current();
     if (!foreign && table_context(parent) && !table_part(tag))
@@ -1072,13 +1115,16 @@ node_t *html_parse(const char *data, uint32_t size)
                         add_text(start, (uint32_t)(stop - start));
                     p = stop < end ? stop + 3 : end;
                 }
-                else
+                else if (p + 8 < end && same_nocase(p + 2, 7, "doctype"))
                     p = skip_past(p, end, ">");
+                else
+                    p = read_bogus(p, end, 2);
                 continue;
             }
-            if (next == '?')
+            if (next == '?' || (next == '/' && p + 2 < end && p[2] != '>' &&
+                                !((p[2] >= 'a' && p[2] <= 'z') || (p[2] >= 'A' && p[2] <= 'Z'))))
             {
-                p = skip_past(p, end, ">");
+                p = read_bogus(p, end, next == '?' ? 1 : 2);
                 continue;
             }
             if ((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') ||
@@ -1101,6 +1147,7 @@ node_t *html_parse(const char *data, uint32_t size)
     heap_free(scratch);
     scratch = 0;
     scratch_size = scratch_used = 0;
+    html_declarative_shadows(b.document);
     return b.document;
 }
 
@@ -1111,12 +1158,322 @@ const char *node_attribute(const node_t *node, const char *name)
     for (const attribute_t *a = node->attributes; a; a = a->next)
         if (a->name == name)
             return a->value;
+    /* SVG keeps the case of names (viewBox from the page or from setAttribute), the parts that
+       draw ask in small letters */
+    if (node->foreign && name)
+        for (const attribute_t *a = node->attributes; a; a = a->next)
+            if (same_nocase(a->name, text_size(a->name), name))
+                return a->value;
     return 0;
 }
 
 const char *node_attribute_text(const node_t *node, const char *name)
 {
     return node_attribute(node, atom_lower(name, text_size(name)));
+}
+
+void node_mark_custom(node_t *element)
+{
+    element->flags &= (uint8_t)~NODE_UNDEFINED;
+    if (element->type != NODE_ELEMENT || element->foreign || !element->name)
+        return;
+    for (const char *c = element->name; *c; ++c)
+        if (*c == '-')
+        {
+            element->flags |= NODE_UNDEFINED;
+            return;
+        }
+}
+
+/* Shadow trees */
+
+static bool same_string(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        ++a, ++b;
+    return *a == *b;
+}
+
+static bool is_slot(const node_t *n)
+{
+    return n->type == NODE_ELEMENT && n->tag == TAG_SLOT && !n->foreign;
+}
+
+node_t *node_tree_root(const node_t *n)
+{
+    while (n->parent)
+        n = n->parent;
+    return (node_t *)n;
+}
+
+node_t *node_top(const node_t *n)
+{
+    for (unsigned hops = 0; n && hops < 256; ++hops)
+    {
+        n = node_tree_root(n);
+        if (!node_is_shadow_root(n))
+            return (node_t *)n;
+        n = n->shadow;
+    }
+    return 0;
+}
+
+node_t *node_tree_host(const node_t *n)
+{
+    const node_t *root = node_tree_root(n);
+    return node_is_shadow_root(root) ? root->shadow : 0;
+}
+
+static void slots_current(const node_t *host)
+{
+    if (host->flags & NODE_SLOTS_DIRTY)
+        node_assign_slots((node_t *)host);
+}
+
+node_t *node_flat_parent(const node_t *n)
+{
+    node_t *p = n->parent;
+    if (!p)
+        return 0;
+    if (p->type == NODE_ELEMENT && p->shadow)
+    {
+        slots_current(p);
+        return n->slot;
+    }
+    if (node_is_shadow_root(p))
+        return p->shadow;
+    return p;
+}
+
+node_t *node_flat_first(const node_t *n)
+{
+    if (n->type == NODE_ELEMENT && n->shadow)
+        return n->shadow->first;
+    if (is_slot(n))
+    {
+        node_t *host = node_tree_host(n);
+        if (host)
+        {
+            slots_current(host);
+            for (node_t *c = host->first; c; c = c->next)
+                if (c->slot == n)
+                    return c;
+        }
+    }
+    return n->first;
+}
+
+node_t *node_flat_next(const node_t *child, const node_t *flat_parent)
+{
+    if (flat_parent && child->parent != flat_parent && child->slot == flat_parent)
+    {
+        for (node_t *c = child->next; c; c = c->next)
+            if (c->slot == flat_parent)
+                return c;
+        return 0;
+    }
+    return child->next;
+}
+
+/* The next node after n under top, not entering shadow trees */
+static node_t *tree_next(const node_t *n, const node_t *top)
+{
+    if (n->first)
+        return n->first;
+    while (n != top && !n->next)
+        n = n->parent;
+    return n == top ? 0 : n->next;
+}
+
+void node_assign_slots(node_t *host)
+{
+    host->flags &= (uint8_t)~NODE_SLOTS_DIRTY;
+    node_t *root = host->shadow;
+    if (!root)
+    {
+        for (node_t *c = host->first; c; c = c->next)
+            c->slot = 0;
+        return;
+    }
+    if (root->flags & NODE_MANUAL)
+    {
+        /* scripts chose: only slots still in the tree keep what they were given */
+        for (node_t *c = host->first; c; c = c->next)
+            if (c->slot && node_tree_root(c->slot) != root)
+                c->slot = 0;
+        return;
+    }
+    const char *a_slot = atom_lower("slot", 4), *a_name = atom_lower("name", 4);
+    node_t *slots[128];
+    unsigned count = 0;
+    bool more = false;
+    for (node_t *n = root->first; n; n = tree_next(n, root))
+        if (is_slot(n))
+        {
+            if (count < sizeof(slots) / sizeof(slots[0]))
+                slots[count++] = n;
+            else
+                more = true;
+        }
+    for (node_t *c = host->first; c; c = c->next)
+    {
+        c->slot = 0;
+        if (c->type != NODE_ELEMENT && c->type != NODE_TEXT)
+            continue;
+        const char *want = c->type == NODE_ELEMENT ? node_attribute(c, a_slot) : 0;
+        if (!want)
+            want = "";
+        for (unsigned i = 0; i < count && !c->slot; ++i)
+        {
+            const char *name = node_attribute(slots[i], a_name);
+            if (same_string(name ? name : "", want))
+                c->slot = slots[i];
+        }
+        for (node_t *n = more && !c->slot ? slots[count - 1] : 0; n && !c->slot;
+             n = tree_next(n, root))
+            if (is_slot(n))
+            {
+                const char *name = node_attribute(n, a_name);
+                if (n != slots[count - 1] && same_string(name ? name : "", want))
+                    c->slot = n;
+            }
+    }
+}
+
+void node_slots_changed(const node_t *node)
+{
+    /* the host itself, the host of a child, the host of a shadow tree */
+    if (node->type == NODE_ELEMENT && node->shadow)
+        ((node_t *)node)->flags |= NODE_SLOTS_DIRTY;
+    if (node->parent && node->parent->type == NODE_ELEMENT && node->parent->shadow)
+        node->parent->flags |= NODE_SLOTS_DIRTY;
+    node_t *host = node_tree_host(node);
+    if (host)
+        host->flags |= NODE_SLOTS_DIRTY;
+}
+
+node_t *node_flat_walk(const node_t *n, const node_t *top, bool inside)
+{
+    node_t *first = inside ? node_flat_first(n) : 0;
+    if (first)
+        return first;
+    for (;;)
+    {
+        if (n == top)
+            return 0;
+        node_t *up = node_flat_parent(n);
+        if (!up)
+            return 0;
+        node_t *next = node_flat_next(n, up);
+        if (next)
+            return next;
+        n = up;
+    }
+}
+
+static uint32_t shadow_count;
+
+uint32_t node_shadow_count(void)
+{
+    return shadow_count;
+}
+
+node_t *node_attach_shadow(node_t *host, uint8_t flags)
+{
+    ++shadow_count;
+    node_t *root = page_alloc(sizeof(node_t));
+    if (!root)
+        return 0;
+    root->type = NODE_FRAGMENT;
+    root->flags = flags;
+    root->shadow = host;
+    root->scope = SCOPE_NONE;
+    host->shadow = root;
+    host->flags |= NODE_SLOTS_DIRTY;
+    return root;
+}
+
+static void declarative_shadows(node_t *top, unsigned depth)
+{
+    const char *mode_name = atom_lower("shadowrootmode", 14);
+    for (node_t *n = top; n;)
+    {
+        const char *mode = n->type == NODE_ELEMENT && n->tag == TAG_TEMPLATE && !n->foreign
+                               ? node_attribute(n, mode_name)
+                               : 0;
+        node_t *host = n->parent;
+        bool open = mode && same_nocase(mode, text_size(mode), "open");
+        if (n == top || (!open && !(mode && same_nocase(mode, text_size(mode), "closed"))) ||
+            !host || host->type != NODE_ELEMENT || host->shadow || depth > 32)
+        {
+            n = node_walk_next(n, top);
+            continue;
+        }
+        node_t *next = node_walk_after(n, top);
+        uint8_t flags = (uint8_t)((open ? 0 : NODE_CLOSED) |
+                                  (node_attribute_text(n, "shadowrootdelegatesfocus") ? NODE_DELEGATES_FOCUS : 0) |
+                                  (node_attribute_text(n, "shadowrootclonable") ? NODE_CLONABLE : 0) |
+                                  (node_attribute_text(n, "shadowrootserializable") ? NODE_SERIALIZABLE : 0));
+        node_t *root = node_attach_shadow(host, flags);
+        if (!root)
+            return;
+        /* the template goes, what it held goes into the shadow root */
+        root->first = n->first;
+        root->last = n->last;
+        for (node_t *c = root->first; c; c = c->next)
+            c->parent = root;
+        n->first = n->last = 0;
+        if (n->previous)
+            n->previous->next = n->next;
+        else
+            host->first = n->next;
+        if (n->next)
+            n->next->previous = n->previous;
+        else
+            host->last = n->previous;
+        n->parent = n->next = n->previous = 0;
+        declarative_shadows(root, depth + 1);
+        n = next;
+    }
+}
+
+void html_declarative_shadows(node_t *top)
+{
+    declarative_shadows(top, 0);
+}
+
+node_t *node_walk_next(const node_t *n, const node_t *top)
+{
+    if (n->type == NODE_ELEMENT && n->shadow)
+        return n->shadow;
+    if (n->first)
+        return n->first;
+    return node_walk_after(n, top);
+}
+
+node_t *node_walk_after(const node_t *n, const node_t *top)
+{
+    for (;;)
+    {
+        if (n == top)
+            return 0;
+        if (n->next)
+            return n->next;
+        if (n->parent)
+        {
+            n = n->parent;
+            continue;
+        }
+        if (node_is_shadow_root(n))
+        {
+            node_t *host = n->shadow;
+            if (host->first)
+                return host->first;
+            n = host;
+            continue;
+        }
+        return 0;
+    }
 }
 
 node_t *node_find_tag(node_t *from, uint8_t tag)
@@ -1260,13 +1617,16 @@ node_t *html_parse_fragment(const node_t *context, const char *data, uint32_t si
             {
                 if (p + 3 < end && p[2] == '-' && p[3] == '-')
                     p = read_comment(p, end);
-                else
+                else if (p + 8 < end && same_nocase(p + 2, 7, "doctype"))
                     p = skip_past(p, end, ">");
+                else
+                    p = read_bogus(p, end, 2);
                 continue;
             }
-            if (next == '?')
+            if (next == '?' || (next == '/' && p + 2 < end && p[2] != '>' &&
+                                !((p[2] >= 'a' && p[2] <= 'z') || (p[2] >= 'A' && p[2] <= 'Z'))))
             {
-                p = skip_past(p, end, ">");
+                p = read_bogus(p, end, next == '?' ? 1 : 2);
                 continue;
             }
             if ((next >= 'a' && next <= 'z') || (next >= 'A' && next <= 'Z') ||
@@ -1347,6 +1707,41 @@ static bool raw_text(const node_t *node)
             node->tag == TAG_PLAINTEXT || (node->tag == TAG_NOSCRIPT && scripting));
 }
 
+/* getHTML: shadow roots that go into the HTML as templates */
+static bool serial_serializable;
+static const node_t *const *serial_roots;
+static uint32_t serial_root_count;
+
+void html_serialize_shadows(bool serializable, const node_t *const *roots, uint32_t count)
+{
+    serial_serializable = serializable;
+    serial_roots = roots;
+    serial_root_count = count;
+}
+
+static void serialize(writer_t *w, const node_t *node);
+
+static void serialize_shadow(writer_t *w, const node_t *root)
+{
+    bool listed = serial_serializable && (root->flags & NODE_SERIALIZABLE);
+    for (uint32_t i = 0; i < serial_root_count && !listed; ++i)
+        listed = serial_roots[i] == root;
+    if (!listed)
+        return;
+    put_text(w, root->flags & NODE_CLOSED ? "<template shadowrootmode=\"closed\""
+                                           : "<template shadowrootmode=\"open\"");
+    if (root->flags & NODE_DELEGATES_FOCUS)
+        put_text(w, " shadowrootdelegatesfocus=\"\"");
+    if (root->flags & NODE_CLONABLE)
+        put_text(w, " shadowrootclonable=\"\"");
+    if (root->flags & NODE_SERIALIZABLE)
+        put_text(w, " shadowrootserializable=\"\"");
+    put_text(w, ">");
+    for (const node_t *child = root->first; child; child = child->next)
+        serialize(w, child);
+    put_text(w, "</template>");
+}
+
 static void serialize(writer_t *w, const node_t *node)
 {
     switch (node->type)
@@ -1376,6 +1771,8 @@ static void serialize(writer_t *w, const node_t *node)
         put_text(w, ">");
         if (is_void(node->tag) && !node->foreign)
             return;
+        if (node->shadow)
+            serialize_shadow(w, node->shadow);
         for (const node_t *child = node->first; child; child = child->next)
             serialize(w, child);
         put_text(w, "</");
@@ -1394,7 +1791,11 @@ uint32_t html_serialize(const node_t *node, bool outer, char *out, uint32_t capa
     if (outer)
         serialize(&w, node);
     else
+    {
+        if (node->type == NODE_ELEMENT && node->shadow)
+            serialize_shadow(&w, node->shadow);
         for (const node_t *child = node->first; child; child = child->next)
             serialize(&w, child);
+    }
     return w.length;
 }

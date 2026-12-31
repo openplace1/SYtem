@@ -2,6 +2,7 @@
 #include "bootscreen.h"
 #include "igd.h"
 #include "ipc.h"
+#include "klog.h"
 #include "timer.h"
 #include "levels.h"
 #include "shm.h"
@@ -80,7 +81,7 @@ static void close_display(void)
     /* the text console and the boot screen are on the firmware's framebuffer */
     if (igd_extended(0, 0))
     {
-        (void)igd_extend(0, 0, 0);
+        (void)igd_extend(0, 0, 0, false);
         video_info_t video;
         if (video_mode_kernel(session.asked_width, session.asked_height, &video))
             session.video = video;
@@ -165,7 +166,11 @@ int32_t session_display_open(uint32_t width, uint32_t height)
         return PROCESS_BUSY;
     video_info_t video;
     if (!open_screens(width, height, &video))
+    {
+        session_trace("display_open refused: asked w h, 0", width, height, 0);
         return PROCESS_NO_DISPLAY;
+    }
+    session_trace("display_open: w h pitch", video.width, video.height, video.pitch);
     session.asked_width = width;
     session.asked_height = height;
     session.video = video;
@@ -196,7 +201,58 @@ void session_redraw(void)
     (void)ipc_post(compositor, &message, sizeof(message));
 }
 
-void session_display_changed(void)
+/* GPUDEBUG.CFG's slow steps: for 20 s after the compositor is told of a new display, the
+   kernel logs what it does for it (at most TRACE_LINES lines), so remote access sees the last
+   step before a freeze */
+#define TRACE_MS 20000u
+#define TRACE_LINES 120u
+static uint32_t trace_until, trace_lines;
+
+void session_trace_begin(void)
+{
+    trace_until = timer_milliseconds() + TRACE_MS;
+    trace_lines = 0;
+    if (!trace_until)
+        trace_until = 1;
+}
+
+bool session_tracing(void)
+{
+    return trace_until && (int32_t)(trace_until - timer_milliseconds()) > 0 && trace_lines < TRACE_LINES;
+}
+
+static char *trace_number(char *out, char *end, uint32_t value)
+{
+    char digits[12];
+    int n = 0;
+    do
+        digits[n++] = (char)('0' + value % 10u);
+    while ((value /= 10u) && n < 11);
+    while (n && out < end)
+        *out++ = digits[--n];
+    return out;
+}
+
+void session_trace(const char *what, uint32_t a, uint32_t b, uint32_t c)
+{
+    if (!session_tracing())
+        return;
+    ++trace_lines;
+    char text[160], *out = text, *end = text + sizeof(text) - 1;
+    while (*what && out < end)
+        *out++ = *what++;
+    const uint32_t values[3] = {a, b, c};
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        if (out < end)
+            *out++ = ' ';
+        out = trace_number(out, end, values[i]);
+    }
+    *out = '\0';
+    klog_add("Trace", text);
+}
+
+void session_display_changed(bool tell)
 {
     process_t *compositor = session.state == GUI_RUNNING ? session_compositor() : 0;
     if (!compositor)
@@ -205,6 +261,10 @@ void session_display_changed(void)
     if (open_screens(session.asked_width, session.asked_height, &video))
         session.video = video;
     (void)igd_flip_begin();
+    /* untold (GPUDEBUG.CFG's slow steps), the compositor's image keeps the old size: its
+       presents are refused until it opens the display again, none goes past the new buffer */
+    if (!tell)
+        return;
     kernel_display_t message = {.type = KERNEL_MSG_DISPLAY, .width = session.video.width,
                                 .height = session.video.height};
     (void)ipc_post(compositor, &message, sizeof(message));
@@ -225,6 +285,9 @@ int32_t session_display_present(uint32_t shm_id, const display_rect_t *rects, ui
     uint32_t height = session.video.height;
     uint32_t size = 0;
     uint32_t image = shm_address(shm_id, &size);
+    bool traced = session_tracing();
+    if (traced)
+        session_trace("present: shm size rects", shm_id, size, count);
     if (!image || size < width * height * 4u)
         return PROCESS_INVALID;
     /* Page flipping draws into a buffer the screen does not show; when it just stopped, the
@@ -279,6 +342,8 @@ int32_t session_display_present(uint32_t shm_id, const display_rect_t *rects, ui
                      (const uint32_t *)(uintptr_t)(image + ((uint32_t)y * width + (uint32_t)left) * 4u),
                      (uint32_t)(right - left));
     }
+    if (traced)
+        session_trace("present copied: w h pitch", width, height, session.video.pitch);
     return 0;
 }
 

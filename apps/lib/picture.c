@@ -409,6 +409,7 @@ typedef struct
     uint32_t blocks_h;
     int16_t *coefficients;
     uint8_t *plane;
+    uint32_t stride; /* of the plane */
     int32_t prediction;
     uint8_t dc;
     uint8_t ac;
@@ -439,6 +440,7 @@ typedef struct
     uint32_t restart_interval;
     uint32_t eob_run;
     bool progressive;
+    bool eighth; /* output 1/8 of each side: a pixel for each block, from its DC coefficient */
     bool framed;
     bool adobe;
     uint8_t transform;
@@ -698,6 +700,21 @@ static bool restart(jpeg_t *j)
     return true;
 }
 
+/* A block of the scan: at 1/8 only its DC coefficient is kept, the rest goes to a scratch block */
+static bool decode_unit(jpeg_t *j, component_t *c, uint32_t x, uint32_t y, uint32_t start,
+                        uint32_t end, uint32_t high, uint32_t low)
+{
+    if (!j->eighth)
+        return decode_block(j, c, block_at(c, x, y), start, end, high, low);
+    static int16_t scratch[64];
+    int16_t *dc = c->coefficients + y * c->blocks_w + x;
+    fill_bytes(scratch, 0, sizeof(scratch));
+    scratch[0] = *dc;
+    bool good = decode_block(j, c, scratch, start, end, high, low);
+    *dc = scratch[0];
+    return good;
+}
+
 static bool decode_scan(jpeg_t *j, component_t **scan, uint32_t count, uint32_t start, uint32_t end,
                         uint32_t high, uint32_t low)
 {
@@ -717,7 +734,7 @@ static bool decode_scan(jpeg_t *j, component_t **scan, uint32_t count, uint32_t 
             {
                 if (j->restart_interval && done && done % j->restart_interval == 0 && !restart(j))
                     return false;
-                if (!decode_block(j, c, block_at(c, x, y), start, end, high, low))
+                if (!decode_unit(j, c, x, y, start, end, high, low))
                     return false;
                 ++done;
             }
@@ -733,8 +750,8 @@ static bool decode_scan(jpeg_t *j, component_t **scan, uint32_t count, uint32_t 
                 component_t *c = scan[i];
                 for (uint32_t v = 0; v < c->v; ++v)
                     for (uint32_t h = 0; h < c->h; ++h)
-                        if (!decode_block(j, c, block_at(c, mx * c->h + h, my * c->v + v), start,
-                                          end, high, low))
+                        if (!decode_unit(j, c, mx * c->h + h, my * c->v + v, start, end, high,
+                                         low))
                             return false;
             }
             ++done;
@@ -860,11 +877,11 @@ static int32_t jpeg_frame(jpeg_t *j, const uint8_t *s, uint32_t length, uint32_t
         c->height = (j->height * c->v + j->vmax - 1u) / j->vmax;
         c->blocks_w = j->mcus_x * c->h;
         c->blocks_h = j->mcus_y * c->v;
-        uint32_t blocks = c->blocks_w * c->blocks_h;
-        c->coefficients = heap_alloc(blocks * 128u);
+        uint32_t blocks = c->blocks_w * c->blocks_h, bytes = blocks * (j->eighth ? 2u : 128u);
+        c->coefficients = heap_alloc(bytes);
         if (!c->coefficients)
             return PICTURE_NO_MEMORY;
-        fill_bytes(c->coefficients, 0, blocks * 128u);
+        fill_bytes(c->coefficients, 0, bytes);
     }
     j->framed = true;
     return 0;
@@ -941,6 +958,16 @@ static int32_t jpeg_scan(jpeg_t *j, const uint8_t *s, uint32_t length)
         if (((!j->progressive || !start) && !high && !j->dc[scan[i]->dc].present) ||
             ((!j->progressive || start) && !j->ac[scan[i]->ac].present))
             return PICTURE_DAMAGED;
+    if (j->eighth && start)
+    {
+        /* AC coefficients are not needed at 1/8: their scan is skipped to the next marker */
+        bits_t *b = &j->bits;
+        while (b->at + 1u < b->size &&
+               !(b->data[b->at] == 0xFFu && b->data[b->at + 1] != 0 &&
+                 (b->data[b->at + 1] < 0xD0u || b->data[b->at + 1] > 0xD7u)))
+            ++b->at;
+        return 0;
+    }
     return decode_scan(j, scan, count, start, end, high, low) ? 0 : PICTURE_DAMAGED;
 }
 
@@ -964,16 +991,36 @@ static int32_t jpeg_output(jpeg_t *j, picture_t *picture)
     for (uint32_t i = 0; i < j->component_count; ++i)
     {
         component_t *c = &j->components[i];
-        uint32_t stride = c->blocks_w * 8u;
-        c->plane = heap_alloc(stride * c->blocks_h * 8u);
+        uint32_t side = j->eighth ? 1u : 8u;
+        c->stride = c->blocks_w * side;
+        c->plane = heap_alloc(c->stride * c->blocks_h * side);
         if (!c->plane)
             return PICTURE_NO_MEMORY;
         for (uint32_t y = 0; y < c->blocks_h; ++y)
             for (uint32_t x = 0; x < c->blocks_w; ++x)
-                idct_block(block_at(c, x, y), j->quant[c->table],
-                           c->plane + y * 8u * stride + x * 8u, stride);
+            {
+                if (!j->eighth)
+                {
+                    idct_block(block_at(c, x, y), j->quant[c->table],
+                               c->plane + y * 8u * c->stride + x * 8u, c->stride);
+                    continue;
+                }
+                /* The mean of a block is its DC coefficient over 8 */
+                int32_t dc = c->coefficients[y * c->blocks_w + x] * (int32_t)j->quant[c->table][0];
+                c->plane[y * c->stride + x] = clamp_byte((dc >= 0 ? dc + 4 : dc - 4) / 8 + 128);
+            }
         heap_free(c->coefficients);
         c->coefficients = 0;
+        if (j->eighth)
+        {
+            c->width = (c->width + 7u) / 8u;
+            c->height = (c->height + 7u) / 8u;
+        }
+    }
+    if (j->eighth)
+    {
+        j->width = (j->width + 7u) / 8u;
+        j->height = (j->height + 7u) / 8u;
     }
     int32_t result = start_picture(picture, j->width, j->height);
     if (result < 0)
@@ -997,7 +1044,7 @@ static int32_t jpeg_output(jpeg_t *j, picture_t *picture)
             for (uint32_t i = 0; i < j->component_count; ++i)
             {
                 component_t *c = &j->components[i];
-                uint32_t stride = c->blocks_w * 8u;
+                uint32_t stride = c->stride;
                 if (c->h == j->hmax && c->v == j->vmax)
                 {
                     values[i] = c->plane[y * stride + x];
@@ -1068,10 +1115,12 @@ static void jpeg_free(jpeg_t *j)
     }
 }
 
-static int32_t jpeg_decode(const uint8_t *data, uint32_t size, uint32_t limit, picture_t *picture)
+static int32_t jpeg_decode(const uint8_t *data, uint32_t size, uint32_t limit, bool eighth,
+                           picture_t *picture)
 {
     static jpeg_t j;
     j = (jpeg_t){0};
+    j.eighth = eighth;
     j.bits.data = data;
     j.bits.size = size;
     uint32_t at = 2;
@@ -1383,12 +1432,25 @@ int32_t picture_decode(const uint8_t *data, uint32_t size, uint32_t pixel_limit,
     if (png_header(data, size, &width, &height))
         return png_decode(data, size, pixel_limit, picture);
     if (size >= 4 && data[0] == 0xFF && data[1] == 0xD8)
-        return jpeg_decode(data, size, pixel_limit, picture);
+        return jpeg_decode(data, size, pixel_limit, false, picture);
     if (gif_header(data, size, &width, &height))
         return gif_decode(data, size, pixel_limit, picture);
     if (size >= 12 && data[0] == 'R' && data[1] == 'I' && data[8] == 'W' && data[9] == 'E')
         return webp_decode(data, size, pixel_limit, picture);
     return PICTURE_UNKNOWN;
+}
+
+int32_t picture_decode_small(const uint8_t *data, uint32_t size, uint32_t pixel_limit,
+                             uint32_t width, uint32_t height, picture_t *picture)
+{
+    uint32_t full_w, full_h;
+    if (size >= 4 && data[0] == 0xFF && data[1] == 0xD8 && jpeg_header(data, size, &full_w, &full_h) &&
+        full_w / 8u >= width && full_h / 8u >= height)
+    {
+        *picture = (picture_t){0};
+        return jpeg_decode(data, size, pixel_limit, true, picture);
+    }
+    return picture_decode(data, size, pixel_limit, picture);
 }
 
 void picture_free(picture_t *picture)
