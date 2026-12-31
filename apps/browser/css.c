@@ -5761,7 +5761,8 @@ static compound_t *parse_compound(const char **cursor, const char *end, uint32_t
             {
                 args = p + 1;
                 p = skip_nested(args, end, '(', ')');
-                args_end = p - 1;
+                /* an unclosed ( takes the rest, which may be nothing */
+                args_end = p > args && p[-1] == ')' ? p - 1 : p;
             }
             if (!length)
                 return 0;

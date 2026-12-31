@@ -883,12 +883,23 @@ def start_tls_servers(directory):
     return ports, stop
 
 
+def host_dns6():
+    """QEMU's router advertises its IPv6 DNS server (fec0::3) only when the host has one in
+    /etc/resolv.conf; CI containers often have none."""
+    try:
+        lines = Path("/etc/resolv.conf").read_text().splitlines()
+    except OSError:
+        return False
+    return any(line.split()[:1] == ["nameserver"] and ":" in line for line in lines)
+
+
 def routed6(process, text_before=""):
     """net once the IPv6 addresses from QEMU's router advertisement are in use"""
     for _ in range(30):
         text = type_line(process, "net")
         if "fec0::5054:ff:fe12:3456/64, from the router" in text and ", being checked" not in text:
-            require(text, ["IPv6      fe80::5054:ff:fe12:3456/64, link-local", "Router6   fe80::2, ", "DNS6      fec0::3"])
+            require(text, ["IPv6      fe80::5054:ff:fe12:3456/64, link-local", "Router6   fe80::2, ",
+                           "DNS6      fec0::3" if host_dns6() else "DNS6      "])
             return text_before + text
         time.sleep(0.5)
     raise AssertionError(f"No IPv6 address from the router:\n{text_before}{text}")
