@@ -1,0 +1,34 @@
+function check(c, m) { if (!c) throw new Error("FAIL " + m); }
+function F(a, b) {} 
+check(F.length === 2, "length"); check(F.name === "F", "name");
+check(Object.getOwnPropertyNames(F).join() === "length,name,prototype", "keys " + Object.getOwnPropertyNames(F).join());
+check(F.prototype.constructor === F, "ctor");
+function G() {} G.foo = 1; check(Object.getOwnPropertyNames(G).join() === "length,name,prototype,foo", "order " + Object.getOwnPropertyNames(G).join());
+const h = function () {}; check(h.name === "h", "inferred " + h.name);
+const ar = (x) => x; check(!("prototype" in ar) && ar.length === 1 && ar.name === "ar", "arrow");
+check(Object.getOwnPropertyNames(ar).join() === "length,name", "arrow keys");
+function* gen() {} check(Object.getPrototypeOf(gen.prototype) === Object.getPrototypeOf(function*(){}).prototype, "gen proto");
+class C { constructor(a) {} m() {} } check(Object.getOwnPropertyNames(C).join() === "length,name,prototype", "class keys " + Object.getOwnPropertyNames(C).join());
+check(C.length === 1 && C.name === "C" && C.prototype.constructor === C, "class");
+check(!C.prototype.m.hasOwnProperty("prototype"), "method no proto");
+function K() { this.x = 1; } check(new K().x === 1 && new K() instanceof K, "new");
+function L() {} L.prototype = { y: 2 }; check(new L().y === 2, "assigned proto");
+function M() {} delete M.name; check(M.name === "", "deleted name " + JSON.stringify(M.name));
+function N() {} check(N.hasOwnProperty("prototype") && N.hasOwnProperty("length"), "hasOwn");
+function O() {} Object.freeze(O); check(Object.isFrozen(O) && Object.getOwnPropertyNames(O).length === 3, "freeze");
+function P() {} check(JSON.stringify(Object.getOwnPropertyDescriptor(P, "prototype")) === '{"value":{},"writable":true,"enumerable":false,"configurable":false}', "desc");
+function Q() {} check(Reflect.ownKeys(Q).length === 3, "reflect");
+function R() {} R.call(null); R.bind(null); check(Object.getOwnPropertyNames(R).join() === "length,name,prototype", "after call");
+function S1() {} const s = Object.create(S1.prototype); check(s instanceof S1, "instanceof");
+async function af() {} check(!af.hasOwnProperty("prototype") && af.name === "af", "async");
+const o = { meth() {}, get g() { return 1; } }; check(!o.meth.hasOwnProperty("prototype") && o.meth.name === "meth", "method");
+let count = 0; for (const k in F) ++count; check(count === 0, "for-in");
+check(Object.keys(F).length === 0, "keys enumerable");
+function T() {} Object.defineProperty(T, "name", { value: "zz" }); check(T.name === "zz" && Object.getOwnPropertyNames(T).join() === "length,name,prototype", "define name");
+function U() {} U.prototype.z = 3; check(new U().z === 3, "proto write");
+function V() {} check(Object.prototype.toString.call(V) === "[object Function]", "tostring");
+function W() {} Object.setPrototypeOf(W, null); check(W.length === 0, "setproto");
+function X() {} Object.preventExtensions(X); check(X.prototype !== undefined && X.length === 0, "nonext");
+check(typeof (function(){}).prototype === "object", "anon");
+var big = []; for (let i = 0; i < 100000; ++i) big.push(function () { return i; }); check(big[500]() === 500, "many");
+"ok";

@@ -36,6 +36,9 @@ VIDEO_LAST = 0x1F5EBF         # the last picture of tools/smoke-video.mp4, as ff
 MSE_COLOR = 0xFB5607          # the same video from fragments through MediaSource played to its end
 PLAIN_VIDEO_COLOR = 0x3C7A21  # under the same video on a page without scripts
 EMOJI_DONE_COLOR = 0x0D3B66
+# A page that a script leaves while a sheet it added still comes: the next page runs its script
+LEFT_COLOR = 0x7D4E1A
+REFERRER_COLOR = 0x2E7D6B
 # The test page's script: language and DOM checks that end in a warning when all pass
 TEST_SCRIPT = r"""
 "use strict";
@@ -151,6 +154,15 @@ check("shadow style", [getComputedStyle(sh).width, getComputedStyle(shP).height,
   shA.assignedSlot === sr.querySelector("slot[name=a]"), Math.round(shP.getBoundingClientRect().height),
   shI.getClientRects().length, sh.shadowRoot === sr].join(),
   "150px,7px,44px,21px,rgb(1, 2, 3),1,true,7,0,true");
+// Trusted Types: a policy's values go where strings go, the factory tells them apart
+const ttPolicy = trustedTypes.createPolicy("smoke", { createHTML: s => s.replace("x", "<b>y</b>"), createScriptURL: s => s + "?v=1" });
+const ttDiv = document.createElement("div");
+ttDiv.innerHTML = ttPolicy.createHTML("x");
+check("trusted types", [ttDiv.firstChild.tagName, trustedTypes.isHTML(ttPolicy.createHTML("")), trustedTypes.isHTML("a"),
+  String(ttPolicy.createScriptURL("a.js")), trustedTypes.emptyHTML instanceof TrustedHTML, ttPolicy.name,
+  trustedTypes.getPropertyType("div", "innerHTML"), (() => { try { ttPolicy.createScript("1"); return "made"; } catch (e) { return e.name; } })(),
+  (() => { try { new TrustedHTML(); return "made"; } catch (e) { return e.name; } })()].join(),
+  "B,true,false,a.js?v=1,true,smoke,TrustedHTML,TypeError,TypeError");
 let shSeen = "";
 sh.addEventListener("click", e => { shSeen += (e.target === sh ? "host" : "inner") + (e.composedPath()[0] === shP ? "+path " : " "); });
 sh.addEventListener("quiet", () => { shSeen += "quiet "; });
@@ -225,6 +237,13 @@ async function network() {
   for await (const v of (async function* () { yield 1; await null; yield 2; })()) values.push(v);
   check("async", values.join(), "1,2");
   check("generator", [...(function* () { yield* [3, 4]; })()].join(), "3,4");
+  // Media capabilities: H.264 up to 480p is smooth, 720p is supported but not, VP9 is not supported
+  const mc = (w, h, codec) => navigator.mediaCapabilities.decodingInfo({ type: "media-source",
+    video: { contentType: `video/mp4; codecs="${codec}"`, width: w, height: h, bitrate: 1e6, framerate: 30 } });
+  const infos = await Promise.all([mc(854, 480, "avc1.4D401E"), mc(1280, 720, "avc1.4D401F"), mc(640, 360, "vp09.00.10.08")]);
+  check("media capabilities", infos.map(i => +i.supported + "" + +i.smooth + +i.powerEfficient).join(), "110,100,000");
+  check("playback quality", (() => { const v = document.createElement("video").getVideoPlaybackQuality();
+    return [v instanceof VideoPlaybackQuality, v.totalVideoFrames, v.droppedVideoFrames].join(); })(), "true,0,0");
   try { await network(); } catch (e) { failures.push("network: " + e); }
   check("frame load", await frameLoaded, "load");
   check("slotchange", await shadowChange, "changed");
@@ -323,6 +342,23 @@ TEST_PAGES = {
                                f"input {{ display: block; width: 300px; height: 40px; margin: 20px 0; "
                                f"border: none; background: #{FIELD_COLOR:06X} }}\n"),
     "/second.htm": ("text/html", f"<body style='background: #{SECOND_COLOR:06X}'>Second</body>"),
+    # onet.pl goes to itself while a sheet its scripts added still comes
+    "/leave.htm": ("text/html",
+                   "<!DOCTYPE html><body>Leaving<script>"
+                   "const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'slow.css';"
+                   "document.head.append(l); setTimeout(() => location.href = 'left.htm', 500)"
+                   "</script>"),
+    "/left.htm": ("text/html",
+                  "<!DOCTYPE html><link rel=stylesheet href=smoke.css><body>Left<script>"
+                  f"document.body.style.background = '#{LEFT_COLOR:06X}'</script>"),
+    # A frame of another origin gets the origin of its page as Referer and document.referrer,
+    # as with strict-origin-when-cross-origin of other browsers (YouTube's embeds need it)
+    "/referrer.htm": ("text/html",
+                      "<!DOCTYPE html><body style='margin: 0'><script>"
+                      "const f = document.createElement('iframe');"
+                      "f.src = 'http://10.0.2.2:%CROSS%/refframe.htm?from=' + location.port;"
+                      "f.style = 'border: 0; width: 100vw; height: 100vh; display: block';"
+                      "document.body.append(f)</script>"),
     # A frame of another origin answers over a MessageChannel; a Worker loads a script with
     # importScripts and answers over a port it sends, also with 100 KB, more than one message
     "/frames.htm": ("text/html",
@@ -602,6 +638,18 @@ class TestWebHandler(http.server.BaseHTTPRequestHandler):
                         "text/html")
         elif self.path == "/hello.txt":
             self.answer(200, TEST_HELLO)
+        elif self.path.startswith("/refframe.htm?from="):
+            # The frame's page: the Referer it came with, checked by its script
+            sent = (self.headers.get("Referer") or "").replace("\\", "").replace("'", "")
+            from_port = self.path.split("=", 1)[1]
+            self.answer(200, ("<!DOCTYPE html><body><script>"
+                              f"const sent = '{sent}', want = 'http://10.0.2.2:' + '{from_port}' + '/';"
+                              "if (sent === want && document.referrer === want) "
+                              f"document.body.style.background = '#{REFERRER_COLOR:06X}';"
+                              "</script>").encode(), "text/html")
+        elif self.path == "/slow.css":
+            time.sleep(2)
+            self.answer(200, b"p { color: red }", "text/css")
         elif self.path in redirects:
             status, location = redirects[self.path]
             self.answer(status, b"Moved.\n", headers=[("Location", location)])

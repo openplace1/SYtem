@@ -3,6 +3,7 @@
 #include "browser/dom.h"
 #include "browser/engine.h"
 #include "browser/frames.h"
+#include "elf.h"
 #include "browser/video.h"
 #include "browser/store.h"
 #include "gui_internal.h"
@@ -52,7 +53,9 @@
 #define RELAYOUT_MS 1500u /* while pictures come, the page is laid out again at most this often */
 #define SCRIPT_LIMIT 512u /* scripts of a page */
 #define SCRIPT_MEMORY (48u * 1024u * 1024u) /* for the engine of a page, at least */
-#define SCRIPT_MEMORY_MOST (256u * 1024u * 1024u) /* with half the free memory */
+/* With half the free memory; three quarters of the heap a program may have, so that the
+   document, its layout and pictures still fit when the engine is full */
+#define SCRIPT_MEMORY_MOST (ELF_HEAP_LIMIT / 4u * 3u)
 #define SCRIPT_TIME_MS 20000u               /* for each script and each round of jobs */
 #define CONSOLE_LIMIT 200u                  /* messages kept for about:console */
 #define CONSOLE_TEXT 1000u                  /* bytes of each */
@@ -2518,6 +2521,10 @@ static uint32_t now_ms(void)
 
 static void fetch_forget_page(void);
 
+/* Sheets that scripts linked after the page came: fetched between the other work of the
+   loader, then the page is laid out again */
+static bool sheets_late;
+
 static void reset_page(void)
 {
     has_scrolled = false;
@@ -2551,6 +2558,7 @@ static void reset_page(void)
     document = 0;
     root = 0;
     sheet_count = 0;
+    sheets_late = false; /* a page left while its added sheets came: the next one runs its scripts */
     override_count = 0;
     posted_clear();
     adopted_forget();
@@ -2647,10 +2655,6 @@ static void set_fragment(const char *address_text)
             fragment[used++] = *p;
     fragment[used] = '\0';
 }
-
-/* Sheets that scripts linked after the page came: fetched between the other work of the
-   loader, then the page is laid out again */
-static bool sheets_late;
 
 static void fetch_next_sheet(void)
 {
@@ -3511,6 +3515,53 @@ static void save_download(const char *url, const char *disposition, const uint8_
 }
 
 /* Opens an address; remember adds it to the history. */
+/* Whether a list of words split by spaces, as in rel, has the word */
+static bool has_token(const char *list, const char *word)
+{
+    uint32_t length = text_length(word);
+    for (const char *p = list; *p;)
+    {
+        while (*p == ' ' || *p == '\t' || *p == '\n')
+            ++p;
+        const char *start = p;
+        while (*p && *p != ' ' && *p != '\t' && *p != '\n')
+            ++p;
+        if ((uint32_t)(p - start) == length && same_nocase(start, length, word))
+            return true;
+    }
+    return false;
+}
+
+/* The page a link, a form, a script or the parent of a frame leaves from: the next page
+   loaded from the web gets a Referer from it, and document.referrer */
+static char referrer_source[ADDRESS_CAPACITY + 1];
+static char page_referrer[ADDRESS_CAPACITY + 1];
+
+/* strict-origin-when-cross-origin, as other browsers do by default: the address without its
+   fragment within one origin, the origin alone to another, nothing from https to http */
+static void referrer_for(const char *source, const char *target, char *out, uint32_t capacity)
+{
+    out[0] = '\0';
+    http_url_t from, to;
+    if (!web_address(source) || !http_parse_url(source, &from) || !http_parse_url(target, &to) ||
+        (from.secure && !to.secure))
+        return;
+    if (same_origin_url(&from, &to))
+    {
+        text_copy(out, source, capacity);
+        for (char *q = out; *q; ++q)
+            if (*q == '#')
+                *q = '\0';
+        return;
+    }
+    char text[NET_NAME_CAPACITY + 24];
+    char *p = text_append(text_append(text, from.secure ? "https://" : "http://"), from.host);
+    if (from.port != (from.secure ? 443 : 80))
+        p = text_append_number(text_append(p, ":"), from.port);
+    text_append(p, "/");
+    text_copy(out, text, capacity);
+}
+
 static void navigate(const char *target, bool remember)
 {
     if (dom_busy())
@@ -3524,6 +3575,9 @@ static void navigate(const char *target, bool remember)
         loader_cancel();
     char goal[ADDRESS_CAPACITY + 1];
     text_copy(goal, target, sizeof(goal));
+    char source[ADDRESS_CAPACITY + 1];
+    text_copy(source, referrer_source, sizeof(source));
+    referrer_source[0] = '\0';
     if (text_starts_with(goal, "file://"))
         memmove(goal, goal + 7, text_length(goal + 7) + 1);
     else if (text_starts_with(goal, "file:"))
@@ -3543,6 +3597,7 @@ static void navigate(const char *target, bool remember)
         history_push(goal);
     restore_scroll = remember ? -1 : history[history_at].scroll;
     refresh_at = 0;
+    page_referrer[0] = '\0';
     load_started = now_ms();
     text_copy(requested, goal, sizeof(requested));
     set_address(goal);
@@ -3588,17 +3643,30 @@ static void navigate(const char *target, bool remember)
         uint32_t length = hash ? (uint32_t)(hash - goal) : text_length(goal);
         memcpy(url, goal, length);
         url[length] = '\0';
+        referrer_for(source, url, page_referrer, sizeof(page_referrer));
+        uint32_t referrer_length = text_length(page_referrer);
         bool sent;
         if (form_post.body)
         {
             uint32_t length = text_length(form_post.type);
-            char *headers = heap_alloc(length + 20);
+            char *headers = heap_alloc(length + referrer_length + 32);
             if (headers)
-                text_append(text_append(text_append(headers, "Content-Type: "), form_post.type),
-                            "\r\n");
+            {
+                char *p = text_append(text_append(text_append(headers, "Content-Type: "), form_post.type),
+                                      "\r\n");
+                if (referrer_length)
+                    text_append(text_append(text_append(p, "Referer: "), page_referrer), "\r\n");
+            }
             sent = request_with(url, WAIT_PAGE, "POST", headers, form_post.body, form_post.size,
                                 COOKIES_ALWAYS);
             form_post.body = 0;
+        }
+        else if (referrer_length)
+        {
+            char *headers = heap_alloc(referrer_length + 16);
+            if (headers)
+                text_append(text_append(text_append(headers, "Referer: "), page_referrer), "\r\n");
+            sent = request_with(url, WAIT_PAGE, "GET", headers, 0, 0, COOKIES_ALWAYS);
         }
         else
             sent = request(url, WAIT_PAGE);
@@ -6546,6 +6614,7 @@ static void submit(node_t *form, node_t *submitter)
             text_copy(form_post.type,
                       plain ? "text/plain;charset=UTF-8" : "application/x-www-form-urlencoded",
                       sizeof(form_post.type));
+        text_copy(referrer_source, shown_address, sizeof(referrer_source));
         navigate(target, true);
         return;
     }
@@ -6557,6 +6626,7 @@ static void submit(node_t *form, node_t *submitter)
     if (body.size && text_length(target) + 1 + body.size < sizeof(target))
         text_append(text_append(query, "?"), (const char *)body.data);
     heap_free(body.data);
+    text_copy(referrer_source, shown_address, sizeof(referrer_source));
     navigate(target, true);
 }
 
@@ -6952,7 +7022,12 @@ static void follow(const node_t *link)
         return;
     }
     if (link_address(link, target, sizeof(target)))
+    {
+        const char *rel = attribute(link, "rel");
+        if (!rel || !has_token(rel, "noreferrer"))
+            text_copy(referrer_source, shown_address, sizeof(referrer_source));
         navigate(target, true);
+    }
     else
         show_status("The link needs scripts or another program.");
 }
@@ -7875,7 +7950,7 @@ const char *browser_address(void)
 
 const char *browser_referrer(void)
 {
-    return "";
+    return page_referrer;
 }
 
 const char *browser_user_agent(void)
@@ -9250,7 +9325,12 @@ static void frame_message(const void *data, uint32_t size)
                         at < length ? length - at : 0);
         }
         else
+        {
+            /* address, name, then the address of the page the frame is in */
+            at += (at < length ? text_length(text + at) : 0) + 1;
+            text_copy(referrer_source, at < length ? text + at : "", sizeof(referrer_source));
             navigate(text, true);
+        }
     }
     else if (m->type == FRAME_POST)
     {
@@ -9337,6 +9417,8 @@ static bool script_done(void)
 {
     int kind = pending_kind;
     pending_kind = 0;
+    if (kind == 1 || kind == 2)
+        text_copy(referrer_source, shown_address, sizeof(referrer_source));
     if (kind == 1)
         navigate(pending_target, true);
     else if (kind == 2)

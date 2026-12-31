@@ -81,8 +81,10 @@ static uint32_t info_size; /* width << 16 | height told */
    as its ring has room; anchors tie places in the stream to times of the media, so the time
    heard goes to the browser, whose pictures follow it. Without a sound driver nothing is
    decoded and the browser keeps the time itself. */
-#define SOUND_SECONDS_NUM 3u /* the ring holds 3/4 of a second */
-#define SOUND_SECONDS_DEN 4u
+#define SOUND_SECONDS_NUM 2u /* the ring holds 2 seconds: more than a slow picture takes */
+#define SOUND_SECONDS_DEN 1u
+#define AUDIO_BURST 128u /* sound samples decoded at most between two pictures */
+#define LATE_MS 60       /* a picture this far behind the sound heard is not shown */
 #define ANCHOR_LIMIT 16u
 #define ANCHOR_SLACK 30 /* ms a sample may be off before it starts a new anchor */
 #define WAV_BLOCK 1024u /* frames of a WAV file in one sample */
@@ -103,6 +105,9 @@ static unsigned anchor_count;
 static uint32_t pending_frames, pending_done; /* decoded frames in audio_pcm not in the ring yet */
 static int32_t pending_time;
 static uint32_t skip_audio_before; /* after a seek: the sound before the time is not heard */
+static bool shown_since_seek;      /* a picture of this generation went to the ring */
+static uint32_t dropped;           /* pictures that came too late to be shown */
+static uint32_t decoded;           /* pictures that came out of the decoder */
 static bool skip_audio;
 static media_clock_t *clock;
 static uint32_t clock_shm;
@@ -855,6 +860,20 @@ static int free_slot(void)
     return -1;
 }
 
+/* The time the listener hears now, while the sound runs */
+static bool heard_time(int32_t *out)
+{
+    if (!sound.ring || !anchor_count || !playing || sound.ring->write == sound_played(&sound))
+        return false;
+    uint32_t heard = sound_played(&sound);
+    unsigned a = 0;
+    while (a + 1 < anchor_count && (int32_t)(heard - anchors[a + 1].frame) >= 0)
+        ++a;
+    int32_t past = (int32_t)(heard - anchors[a].frame);
+    *out = anchors[a].time + (past > 0 ? frames_ms((uint32_t)past, sound_rate) : 0);
+    return true;
+}
+
 /* Puts a decoded picture into the ring, waiting for a free slot; false when a seek came or the
    browser ended meanwhile. The tag of a picture is its time. */
 static bool show(const h264_frame_t *f, bool last)
@@ -862,6 +881,15 @@ static bool show(const h264_frame_t *f, bool last)
     int32_t time = (int32_t)f->tag;
     if ((uint32_t)time + frame_duration <= skip_before && !last)
         return true;
+    ++decoded;
+    /* When the pictures fall behind the sound, as other browsers do, the late ones are dropped
+       instead of being converted: the sound goes on and the pictures catch up */
+    int32_t heard;
+    if (!last && shown_since_seek && heard_time(&heard) && time + (int32_t)frame_duration + LATE_MS < heard)
+    {
+        ++dropped;
+        return true;
+    }
     if (!make_ring(f->width, f->height))
     {
         fail(MEDIA_ERR_DECODE);
@@ -890,6 +918,7 @@ static bool show(const h264_frame_t *f, bool last)
     m->time = time;
     m->last = last;
     m->state = 1;
+    shown_since_seek = true;
     return true;
 }
 
@@ -927,6 +956,7 @@ static void seek(void)
     pending_frames = pending_done = 0;
     skip_audio = true;
     skip_audio_before = seek_to;
+    shown_since_seek = false;
 }
 
 /* The stream of the sound driver for the rate and channels of the sound */
@@ -1135,6 +1165,8 @@ static void tell_clock(void)
     clock->at = app_api->milliseconds();
     clock->state = state;
     clock->flags = flags;
+    clock->decoded = decoded;
+    clock->dropped = dropped;
     __asm__ volatile("" ::: "memory");
     ++clock->sequence;
 }
@@ -1233,8 +1265,12 @@ int main(int argc, char **argv)
     parent = self.parent;
     for (;;)
     {
-        bool busy = decode_next();
-        busy = decode_audio() || busy;
+        /* The sound first, as far ahead as its ring has room: it is cheap, and a picture that
+           takes long to decode does not leave the listener without it */
+        bool busy = false;
+        for (unsigned i = 0; i < AUDIO_BURST && decode_audio(); ++i)
+            busy = true;
+        busy = decode_next() || busy;
         tell_clock();
         if (!busy && !failed && decoder && ended && !done_told && cursor[VIDEO] >= tracks[VIDEO].count &&
             all_parsed())

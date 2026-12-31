@@ -79,7 +79,7 @@ typedef struct
 #define ELF_STACK_SIZE 0x00100000u
 #define ELF_STACK_GUARD 0x00008000u
 #define ELF_HIGHEST (ELF_STACK_TOP - ELF_STACK_SIZE - ELF_STACK_GUARD)
-#define ELF_HEAP_LIMIT 0x18000000u
+#define ELF_HEAP_LIMIT 0x24000000u /* 576 MiB: a browser with a big page needs more than 384 */
 
 enum
 {

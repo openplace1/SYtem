@@ -210,6 +210,8 @@ void *gc_alloc(js_t *js, cell_type_t type, uint32_t size); /* zeroed, header set
 void *gc_block(js_t *js, uint32_t size);
 void *gc_block_resize(js_t *js, void *block, uint32_t old_size, uint32_t size);
 void gc_block_free(js_t *js, void *block, uint32_t size);
+bool gc_block_shrink(js_t *js, void *block, uint32_t old_size, uint32_t size);
+void props_trim(js_t *js, object_t *o);
 /* Collects when enough was allocated since the last time; at safe places of the machine */
 void gc_maybe(js_t *js);
 void gc_collect(js_t *js);
@@ -295,6 +297,7 @@ typedef struct
     uint32_t flags;
 } entry_t;
 
+/* The entries follow the header in the same block, which moves when it grows */
 typedef struct
 {
     uint32_t count; /* entries in use, deleted ones too */
@@ -302,7 +305,6 @@ typedef struct
     uint32_t capacity;
     uint32_t slots; /* of the hash, a power of 2, or 0 while there are few entries */
     uint32_t *hash; /* entry index + 1; 0 free */
-    entry_t *entries;
 } props_t;
 
 /* Objects */
@@ -357,6 +359,7 @@ typedef enum
 #define OBJECT_DERIVED 128u         /* a class constructor with extends */
 #define OBJECT_IMMUTABLE_PROTO 256u /* Object.prototype */
 #define OBJECT_JOINING 512u         /* join is running on it: cycles give "" */
+#define OBJECT_LAZY 1024u           /* a closure whose length, name and prototype come when used */
 
 struct object
 {
@@ -985,7 +988,8 @@ value_t ordinary_own_keys(js_t *js, object_t *o);
 uint32_t object_size(const object_t *o);
 
 /* A property stored in the object itself, without exotic behaviour; 0 when absent */
-entry_t *prop_find(object_t *o, key_t key);
+entry_t *prop_find(js_t *js, object_t *o, key_t key);
+void function_materialize(js_t *js, object_t *o); /* makes the properties OBJECT_LAZY left */
 entry_t *prop_add(js_t *js, object_t *o, key_t key, value_t v, uint32_t flags);
 void prop_remove(js_t *js, object_t *o, entry_t *e);
 

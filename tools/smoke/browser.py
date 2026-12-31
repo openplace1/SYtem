@@ -104,6 +104,14 @@ def browser_session(iso, disk):
             qmp.type("sytem\n")
             shows(FOUND_COLOR, "Enter in the field sends the form")
             qmp.key("ctrl+l")
+            qmp.type(f"http://10.0.2.2:{web_port}/leave.htm\n")
+            shows(LEFT_COLOR, "a page that a script leaves while its added sheet still comes: "
+                              "the next page runs its scripts")
+            qmp.key("ctrl+l")
+            qmp.type(f"http://10.0.2.2:{web_port}/referrer.htm\n")
+            shows(REFERRER_COLOR, "a frame of another origin gets its page's origin as Referer and "
+                                  "document.referrer")
+            qmp.key("ctrl+l")
             qmp.type(f"http://10.0.2.2:{web_port}/frames.htm\n")
             shows(FRAME_COLOR, "an iframe of another origin shows its page")
             shows(FRAMES_COLOR, "the frame and a Worker answer over MessageChannels and "

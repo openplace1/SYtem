@@ -188,10 +188,10 @@ static value_t constructor_name(js_t *js, object_t *o)
     {
         if (class_of(p) == CLASS_PROXY)
             break;
-        entry_t *c = prop_find(p, js->names[A_constructor]);
+        entry_t *c = prop_find(js, p, js->names[A_constructor]);
         if (!c || (c->flags & PROP_ACCESSOR) || !is_object(c->value))
             continue;
-        entry_t *n = prop_find(object_of(c->value), js->names[A_name]);
+        entry_t *n = prop_find(js, object_of(c->value), js->names[A_name]);
         if (n && !(n->flags & PROP_ACCESSOR) && is_string(n->value) && str_length(n->value))
             return n->value;
     }
@@ -204,7 +204,7 @@ static value_t string_tag(js_t *js, object_t *o)
     {
         if (class_of(p) == CLASS_PROXY)
             return V_UNDEFINED;
-        entry_t *t = prop_find(p, js->symbols[SYM_TO_STRING_TAG]);
+        entry_t *t = prop_find(js, p, js->symbols[SYM_TO_STRING_TAG]);
         if (t && p == o && (t->flags & PROP_ENUMERABLE))
             return V_UNDEFINED; /* shown with the other keys */
         if (t)
@@ -513,7 +513,7 @@ static value_t function_base(inspect_t *x, object_t *o, value_t name, value_t ta
     js_t *js = x->js;
     builder_t b;
     builder_init(js, &b);
-    entry_t *n = prop_find(o, js->names[A_name]);
+    entry_t *n = prop_find(js, o, js->names[A_name]);
     value_t fn_name =
         n && !(n->flags & PROP_ACCESSOR) && is_string(n->value) ? n->value : js->names[A_empty];
     uint32_t flags = class_of(o) == CLASS_FUNCTION ? ((function_t *)o)->code->flags : 0;
@@ -526,7 +526,7 @@ static value_t function_base(inspect_t *x, object_t *o, value_t name, value_t ta
             builder_ascii(&b, "(anonymous)");
         if (o->proto && o->proto != js->protos[PROTO_FUNCTION])
         {
-            entry_t *pn = prop_find(o->proto, js->names[A_name]);
+            entry_t *pn = prop_find(js, o->proto, js->names[A_name]);
             if (pn && !(pn->flags & PROP_ACCESSOR) && is_string(pn->value) && str_length(pn->value))
             {
                 builder_ascii(&b, " extends ");
@@ -572,7 +572,7 @@ static value_t error_base(inspect_t *x, value_t v)
     js_t *js = x->js;
     object_t *o = object_of(v);
     value_t text = V_UNDEFINED;
-    entry_t *s = prop_find(o, js->names[A_stack]);
+    entry_t *s = prop_find(js, o, js->names[A_stack]);
     if (s && !(s->flags & PROP_ACCESSOR) && is_string(s->value))
         text = s->value;
     else
@@ -819,7 +819,7 @@ static value_t format_raw(inspect_t *x, value_t v, uint32_t depth)
         else if (c == CLASS_ERROR)
         {
             base = error_base(x, v);
-            entry_t *cause = prop_find(o, js->names[A_cause]);
+            entry_t *cause = prop_find(js, o, js->names[A_cause]);
             if (cause && !(cause->flags & PROP_ACCESSOR) && !(cause->flags & PROP_ENUMERABLE))
             {
                 x->indentation += 2;
@@ -827,7 +827,7 @@ static value_t format_raw(inspect_t *x, value_t v, uint32_t depth)
                 x->indentation -= 2;
                 push(x, output, js_format(js, "[cause]: %v", s));
             }
-            entry_t *errors = prop_find(o, js->names[A_errors]);
+            entry_t *errors = prop_find(js, o, js->names[A_errors]);
             if (errors && !(errors->flags & PROP_ACCESSOR) && !(errors->flags & PROP_ENUMERABLE))
             {
                 x->indentation += 2;

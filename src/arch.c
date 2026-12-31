@@ -3,6 +3,7 @@
 #include "console.h"
 #include "driver.h"
 #include "io.h"
+#include "klog.h"
 #include "process.h"
 #include "random.h"
 #include "scheduler.h"
@@ -325,6 +326,24 @@ static void print_where(uint64_t rip, uint64_t address)
     console_print(text);
 }
 
+/* A program that a CPU exception stops gets a line in /System/LOG.TXT with the place in its
+   code (its code is not moved, so the address names a function of the program file). */
+static void log_where(const process_t *process, uint64_t vector, uint64_t rip, uint64_t address)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    char text[] = "stopped by CPU exception 00 at 0x0000000000000000, address 0x0000000000000000";
+    text[25] = (char)('0' + vector / 10 % 10);
+    text[26] = (char)('0' + vector % 10);
+    for (unsigned i = 0; i < 16; ++i)
+    {
+        text[48 - i] = digits[(rip >> (i * 4)) & 15u];
+        text[76 - i] = digits[(address >> (i * 4)) & 15u];
+    }
+    char name[KLOG_NAME_CAPACITY];
+    klog_program(process, name);
+    klog_add(name, text);
+}
+
 static void exception(const trap_frame_t *frame)
 {
     if ((frame->cs & 3u) != 3)
@@ -338,6 +357,7 @@ static void exception(const trap_frame_t *frame)
         console_print(process && process->driver ? " in driver; driver stopped.\n"
                                                  : " in app; program stopped.\n");
         print_where(frame->rip, address);
+        log_where(process, frame->vector, frame->rip, address);
         process_end(-1, PROCESS_END_FAULT, (uint32_t)frame->vector, (uint32_t)address);
     }
     /* The kernel ran or touched a page of a Ring 3 program outside a checked system call

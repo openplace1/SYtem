@@ -388,7 +388,7 @@ static value_t builtin_exec(js_t *js, value_t rv, value_t s)
                 goto done2;
             /* Duplicate names: the group that took part, or undefined */
             bool matched = captures[2 * i] >= 0;
-            entry_t *existing = prop_find(object_of(groups), key);
+            entry_t *existing = prop_find(js, object_of(groups), key);
             if (existing && !matched)
                 continue;
             value_t v = object_of(a)->elements[i];

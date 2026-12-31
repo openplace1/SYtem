@@ -35,7 +35,9 @@ enum
     VIDEO_ERROR,
     VIDEO_BUFFERED,
     VIDEO_SEEKING,
-    VIDEO_APPENDED /* the last number of VIDEO_DATA or VIDEO_REMOVE stream a has done */
+    VIDEO_APPENDED, /* the last number of VIDEO_DATA or VIDEO_REMOVE stream a has done */
+    VIDEO_DECODED,  /* pictures decoded */
+    VIDEO_DROPPED   /* of them, pictures dropped because they came late */
 };
 
 /* The operations above; 0 when there is no room for another video or no memory. */

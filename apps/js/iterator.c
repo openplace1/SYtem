@@ -538,7 +538,7 @@ void init_iterator(js_t *js)
         if (get == V_EXCEPTION || set == V_EXCEPTION)
             return;
         key_t key = i ? js->names[A_constructor] : js->symbols[SYM_TO_STRING_TAG];
-        entry_t *e = prop_find(proto, key);
+        entry_t *e = prop_find(js, proto, key);
         if (e)
             prop_remove(js, proto, e);
         js_define_accessor(js, proto, key, get, set, PROP_CONFIGURABLE);

@@ -79,6 +79,16 @@ void *gc_block_resize(js_t *js, void *block, uint32_t old_size, uint32_t size)
     return b;
 }
 
+/* Gives back the end of a block, which stays where it is; false when nothing changed */
+bool gc_block_shrink(js_t *js, void *block, uint32_t old_size, uint32_t size)
+{
+    if (!block || size >= old_size)
+        return false;
+    heap_shrink(block, size);
+    js->bytes -= old_size - size;
+    return true;
+}
+
 void gc_block_free(js_t *js, void *block, uint32_t size)
 {
     if (!block)
@@ -356,6 +366,8 @@ void gc_collect(js_t *js)
         cell_t *c = *link;
         if (c->mark)
         {
+            if (c->type == CELL_OBJECT)
+                props_trim(js, (object_t *)c);
             c->mark = 0;
             link = &c->next;
             continue;

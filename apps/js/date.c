@@ -914,7 +914,7 @@ void init_date(js_t *js)
               js_get(js, v_object(proto), atom_new(js, "toUTCString")), PROP_HIDDEN);
     js_method(js, proto, "toJSON", date_to_json, 1, 0);
     js_method(js, proto, "@@toPrimitive", date_to_primitive, 1, 0);
-    entry_t *e = prop_find(proto, js->symbols[SYM_TO_PRIMITIVE]);
+    entry_t *e = prop_find(js, proto, js->symbols[SYM_TO_PRIMITIVE]);
     if (e)
         e->flags = PROP_CONFIGURABLE;
 }

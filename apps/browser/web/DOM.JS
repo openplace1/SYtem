@@ -2892,7 +2892,7 @@ htmlClass("HTMLCanvasElement", ["canvas"], HTMLElement, P => class extends P {
 // Media: a <video> or <audio> plays MP4 with H.264 and AAC, or WAV, in a media process of its
 // own (n.video; video.h); the sound goes to the sound driver and the pictures follow it.
 const VIDEO = { OPEN: 0, DATA: 1, END: 2, PLAY: 3, SEEK: 4, LOOP: 5, CLOSE: 6, FAIL: 7, REMOVE: 8, ABORT: 9, SET_DURATION: 10, VOLUME: 11 };
-const VIDEO_GET = { READY: 0, DURATION: 1, TIME: 2, WIDTH: 3, HEIGHT: 4, PAUSED: 5, ENDED: 6, ERROR: 7, BUFFERED: 8, SEEKING: 9, APPENDED: 10 };
+const VIDEO_GET = { READY: 0, DURATION: 1, TIME: 2, WIDTH: 3, HEIGHT: 4, PAUSED: 5, ENDED: 6, ERROR: 7, BUFFERED: 8, SEEKING: 9, APPENDED: 10, DECODED: 11, DROPPED: 12 };
 const mediaErrorMessages = ["", "The fetching was aborted", "A network error stopped the fetching",
   "The media could not be decoded", "The media is not supported"];
 class MediaError {
@@ -3326,12 +3326,27 @@ class SourceBuffer extends EventTarget {
   }
 }
 defineHandlers(SourceBuffer.prototype, ["updatestart", "update", "updateend", "error", "abort"]);
+const qualityToken = {};
+class VideoPlaybackQuality {
+  #time; #total; #dropped;
+  constructor(total, dropped, token) {
+    if (token !== qualityToken) illegal();
+    this.#time = performance.now(); this.#total = total; this.#dropped = dropped;
+  }
+  get creationTime() { return this.#time; }
+  get totalVideoFrames() { return this.#total; }
+  get droppedVideoFrames() { return this.#dropped; }
+  get corruptedVideoFrames() { return 0; }
+  get totalFrameDelay() { return 0; }
+}
+defineGlobal("VideoPlaybackQuality", VideoPlaybackQuality);
 htmlClass("HTMLMediaElement", [], HTMLElement, media);
 htmlClass("HTMLVideoElement", ["video"], htmlClasses.HTMLMediaElement, P => class extends P {
   get videoWidth() { return player(this).opened ? n.videoGet(handle(this), VIDEO_GET.WIDTH) : 0; }
   get videoHeight() { return player(this).opened ? n.videoGet(handle(this), VIDEO_GET.HEIGHT) : 0; }
   getVideoPlaybackQuality() {
-    return { creationTime: performance.now(), totalVideoFrames: Math.floor(this.currentTime * 30), droppedVideoFrames: 0, corruptedVideoFrames: 0 };
+    const opened = player(this).opened, h = handle(this);
+    return new VideoPlaybackQuality(opened ? n.videoGet(h, VIDEO_GET.DECODED) : 0, opened ? n.videoGet(h, VIDEO_GET.DROPPED) : 0, qualityToken);
   }
 });
 for (const [name, value] of [["NETWORK_EMPTY", 0], ["NETWORK_IDLE", 1], ["NETWORK_LOADING", 2], ["NETWORK_NO_SOURCE", 3],
@@ -4668,6 +4683,29 @@ Object.assign(Navigator.prototype, {
 });
 const navigator = Object.create(Navigator.prototype);
 
+// What the media of a page can be: supported by the types MediaSource takes, smooth while the
+// decoder in the processor keeps up (up to 854x480 at 30 frames a second), never power-efficient
+class MediaCapabilities {
+  constructor() { illegal(); }
+  decodingInfo(config) { return mediaInfo(config, true); }
+  encodingInfo(config) { return mediaInfo(config, false); }
+}
+const SMOOTH_PIXELS = 854 * 480 * 30;
+function mediaInfo(config, decoding) {
+  if (!config || typeof config !== "object" || (!config.video && !config.audio) || !config.type)
+    return Promise.reject(new TypeError("The configuration needs a type and audio or video"));
+  const v = config.video, a = config.audio;
+  if ((v && !v.contentType) || (a && !a.contentType))
+    return Promise.reject(new TypeError("The configuration needs a contentType"));
+  const playable = type => decoding && ["media-source", "file", "webrtc"].includes(str(config.type)) && mediaTypeSupported(str(type));
+  const supported = (!v || playable(v.contentType)) && (!a || playable(a.contentType)) && !config.keySystemConfiguration;
+  const rate = v ? Number(v.framerate) || 30 : 0;
+  const smooth = supported && (!v || (Number(v.width) || 0) * (Number(v.height) || 0) * rate <= SMOOTH_PIXELS);
+  return Promise.resolve({ supported, smooth, powerEfficient: false, keySystemAccess: null, configuration: config });
+}
+const mediaCapabilities = Object.create(MediaCapabilities.prototype);
+defineProperty(Navigator.prototype, "mediaCapabilities", { get() { return mediaCapabilities; }, configurable: true, enumerable: true });
+
 class Screen { constructor() { illegal(); } }
 for (const [key, f] of Object.entries({
   width: () => n.view()[0], height: () => n.view()[1] + 120, availWidth: () => n.view()[0],
@@ -5342,7 +5380,11 @@ function watchObservers() {
     const v = n.view(), now = [v[0], v[1], v[2], v[3], v[4], v[5], n.generation(), observerScrolls].join();
     if (now !== observerSeen) {
       observerSeen = now;
-      for (const o of [...watchedObservers]) o._check();
+      // As in other browsers: all observers look at one layout of the page, then their
+      // callbacks run (a callback that changes the page would lay it out again for the next)
+      const observers = [...watchedObservers];
+      for (const o of observers) o._gather();
+      for (const o of observers) o._deliver();
     }
     watchObservers();
   }, 100);
@@ -5395,7 +5437,7 @@ class IntersectionObserver {
   unobserve(target) { this._targets.delete(target); if (!this._targets.size) watchedObservers.delete(this); }
   disconnect() { this._targets.clear(); watchedObservers.delete(this); }
   takeRecords() { const r = this._records; this._records = []; return r; }
-  _check() {
+  _gather() {
     const view = n.view();
     let root = new DOMRect(0, 0, view[0], view[1]);
     if (this.root && this.root.nodeType === 1) {
@@ -5423,6 +5465,8 @@ class IntersectionObserver {
         intersectionRect: meets ? new DOMRect(x0, y0, x1 - x0, y1 - y0) : new DOMRect(),
         rootBounds: bounds, time: n.now() - timeOrigin }));
     }
+  }
+  _deliver() {
     const records = this.takeRecords();
     if (records.length) try { this._f(records, this); } catch (error) { report(error); }
   }
@@ -5442,8 +5486,9 @@ class ResizeObserver {
   }
   unobserve(target) { this._targets.delete(target); if (!this._targets.size) watchedObservers.delete(this); }
   disconnect() { this._targets.clear(); watchedObservers.delete(this); }
-  _check() {
-    const entries = [];
+  _gather() {
+    const entries = this._entries || [];
+    hidden(this, "_entries", entries);
     for (const [target, before] of this._targets) {
       const g = connected(handle(target)) ? geometry(target) : null;
       const width = g ? g[4] : 0, height = g ? g[5] : 0, now = width + " " + height;
@@ -5454,7 +5499,12 @@ class ResizeObserver {
         contentRect: new DOMRect(0, 0, width, height), borderBoxSize: g ? [{ inlineSize: g[2], blockSize: g[3] }] : size,
         contentBoxSize: size, devicePixelContentBoxSize: size }));
     }
-    if (entries.length) try { this._f(entries, this); } catch (error) { report(error); }
+  }
+  _deliver() {
+    const entries = this._entries;
+    if (!entries || !entries.length) return;
+    hidden(this, "_entries", []);
+    try { this._f(entries, this); } catch (error) { report(error); }
   }
 }
 // Web Animations: element.animate() and Animation objects. Each frame the values of running
@@ -6573,7 +6623,7 @@ const classes = { DOMException, Event, CustomEvent, UIEvent, MouseEvent, Pointer
   CSSKeyframesRule,
   SVGElement, SVGGraphicsElement, SVGSVGElement, MathMLElement, CustomElementRegistry, Document, HTMLDocument,
   XMLDocument, Range, StaticRange, NodeFilter, TreeWalker, NodeIterator, FontFace, MutationObserver, MutationRecord,
-  MessageChannel, MessagePort, BroadcastChannel, Worker, URL, URLSearchParams, Location, History, Navigator, Screen, MediaQueryList, TextEncoder, TextDecoder, Crypto, SubtleCrypto,
+  MessageChannel, MessagePort, BroadcastChannel, Worker, URL, URLSearchParams, Location, History, Navigator, MediaCapabilities, Screen, MediaQueryList, TextEncoder, TextDecoder, Crypto, SubtleCrypto,
   AbortSignal, AbortController, Blob, File, FileReader, FormData, Animation, AnimationEffect, KeyframeEffect, AnimationTimeline, DocumentTimeline,
   AnimationPlaybackEvent, IntersectionObserver, IntersectionObserverEntry, ResizeObserver, ResizeObserverEntry,
   PerformanceObserver, Storage, Window, XMLHttpRequestEventTarget, XMLHttpRequestUpload, XMLHttpRequest,
@@ -6637,6 +6687,64 @@ defineGlobal("XMLSerializer", class XMLSerializer { serializeToString(node) { re
 defineProperty(G, "Intl", { get() { const v = intl(); defineProperty(G, "Intl", { value: v, writable: true, configurable: true }); return v; },
   set(v) { defineProperty(G, "Intl", { value: v, writable: true, configurable: true }); }, configurable: true });
 defineGlobal("CSS", { supports(name, value) { return true; }, escape(text) { return str(text).replace(/([^\w-])/g, "\\$1").replace(/^(\d)/, "\\3$1 "); } });
+
+// Trusted Types, as in Chrome and Firefox: policies make TrustedHTML, TrustedScript and
+// TrustedScriptURL; without a CSP that asks for them the places that take strings take these too
+{
+  const trustedValues = new WeakMap(), trustedToken = {};
+  const trusted = (C, value, token) => { if (token !== trustedToken) illegal(); const t = Object.create(C.prototype); trustedValues.set(t, str(value)); return t; };
+  const valueOf = t => { if (!trustedValues.has(t)) throw new TypeError("Illegal invocation"); return trustedValues.get(t); };
+  class TrustedHTML { constructor() { illegal(); } toString() { return valueOf(this); } toJSON() { return valueOf(this); } static fromLiteral(s) { return trusted(TrustedHTML, s && s.raw ? s.raw.join("") : s, trustedToken); } }
+  class TrustedScript { constructor() { illegal(); } toString() { return valueOf(this); } toJSON() { return valueOf(this); } static fromLiteral(s) { return trusted(TrustedScript, s && s.raw ? s.raw.join("") : s, trustedToken); } }
+  class TrustedScriptURL { constructor() { illegal(); } toString() { return valueOf(this); } toJSON() { return valueOf(this); } static fromLiteral(s) { return trusted(TrustedScriptURL, s && s.raw ? s.raw.join("") : s, trustedToken); } }
+  const policyRules = new WeakMap(), policyNames = new WeakMap();
+  const make = (policy, C, rule, input, args) => {
+    const f = policyRules.get(policy)?.[rule];
+    if (typeof f !== "function") throw new TypeError(`Policy ${policyNames.get(policy)}'s TrustedTypePolicyOptions did not specify a '${rule}' member.`);
+    const v = f(str(input), ...args);
+    return trusted(C, v === undefined || v === null ? "" : v, trustedToken);
+  };
+  class TrustedTypePolicy {
+    constructor() { illegal(); }
+    get name() { return policyNames.get(this); }
+    createHTML(input, ...args) { return make(this, TrustedHTML, "createHTML", input, args); }
+    createScript(input, ...args) { return make(this, TrustedScript, "createScript", input, args); }
+    createScriptURL(input, ...args) { return make(this, TrustedScriptURL, "createScriptURL", input, args); }
+  }
+  let defaultPolicy = null;
+  const sinks = { "script|src": "TrustedScriptURL", "embed|src": "TrustedScriptURL", "object|data": "TrustedScriptURL", "object|codebase": "TrustedScriptURL", "iframe|srcdoc": "TrustedHTML" };
+  class TrustedTypePolicyFactory {
+    constructor() { illegal(); }
+    createPolicy(name, options = {}) {
+      name = str(name);
+      const policy = Object.create(TrustedTypePolicy.prototype);
+      policyRules.set(policy, { createHTML: options.createHTML, createScript: options.createScript, createScriptURL: options.createScriptURL });
+      policyNames.set(policy, name);
+      if (name === "default") { if (defaultPolicy) throw new TypeError("A default policy already exists"); defaultPolicy = policy; }
+      return policy;
+    }
+    isHTML(v) { return v instanceof TrustedHTML && trustedValues.has(v); }
+    isScript(v) { return v instanceof TrustedScript && trustedValues.has(v); }
+    isScriptURL(v) { return v instanceof TrustedScriptURL && trustedValues.has(v); }
+    get emptyHTML() { return trusted(TrustedHTML, "", trustedToken); }
+    get emptyScript() { return trusted(TrustedScript, "", trustedToken); }
+    get defaultPolicy() { return defaultPolicy; }
+    getAttributeType(tag, attribute, elementNs, attrNs) {
+      const a = str(attribute).toLowerCase();
+      if (a.startsWith("on")) return "TrustedScript";
+      return sinks[str(tag).toLowerCase() + "|" + a] ?? null;
+    }
+    getPropertyType(tag, property) {
+      const p = str(property), t = str(tag).toLowerCase();
+      if (p === "innerHTML" || p === "outerHTML") return "TrustedHTML";
+      if (t === "script" && (p === "text" || p === "textContent" || p === "innerText")) return "TrustedScript";
+      return sinks[t + "|" + p.toLowerCase()] ?? null;
+    }
+  }
+  for (const C of [TrustedHTML, TrustedScript, TrustedScriptURL, TrustedTypePolicy, TrustedTypePolicyFactory])
+    defineGlobal(C.name, C);
+  defineGlobal("trustedTypes", Object.create(TrustedTypePolicyFactory.prototype));
+}
 
 // window.foo for elements with id="foo", when nothing else has that name
 const namedHandler = {

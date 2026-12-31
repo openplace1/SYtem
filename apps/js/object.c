@@ -25,14 +25,23 @@ static uint32_t key_hash(key_t k)
 
 /* The properties table */
 
+#define ENTRIES(p) ((entry_t *)(void *)((p) + 1))
+#define FIRST_CAPACITY 4u
+
+static uint32_t props_bytes(uint32_t capacity)
+{
+    return (uint32_t)sizeof(props_t) + capacity * (uint32_t)sizeof(entry_t);
+}
+
 static props_t *props_make(js_t *js, object_t *o)
 {
     if (o->props)
         return o->props;
-    props_t *p = gc_block(js, sizeof(props_t));
+    props_t *p = gc_block(js, props_bytes(FIRST_CAPACITY));
     if (!p)
         return 0;
     memset(p, 0, sizeof(*p));
+    p->capacity = FIRST_CAPACITY;
     o->props = p;
     return p;
 }
@@ -41,14 +50,24 @@ static void props_free(js_t *js, props_t *p)
 {
     if (!p)
         return;
-    gc_block_free(js, p->entries, p->capacity * (uint32_t)sizeof(entry_t));
     gc_block_free(js, p->hash, p->slots * (uint32_t)sizeof(uint32_t));
-    gc_block_free(js, p, sizeof(props_t));
+    gc_block_free(js, p, props_bytes(p->capacity));
+}
+
+/* After a collection: a table that stopped growing gives back the room it does not use */
+void props_trim(js_t *js, object_t *o)
+{
+    props_t *p = o->props;
+    if (!p || p->capacity - p->count < 2u)
+        return;
+    uint32_t capacity = p->count > 1 ? p->count : 1;
+    if (gc_block_shrink(js, p, props_bytes(p->capacity), props_bytes(capacity)))
+        p->capacity = capacity;
 }
 
 static void hash_insert(props_t *p, uint32_t index)
 {
-    uint32_t mask = p->slots - 1, at = key_hash(p->entries[index].key) & mask;
+    uint32_t mask = p->slots - 1, at = key_hash(ENTRIES(p)[index].key) & mask;
     while (p->hash[at])
         at = (at + 1) & mask;
     p->hash[at] = index + 1;
@@ -64,7 +83,7 @@ static bool hash_rebuild(js_t *js, props_t *p, uint32_t slots)
     p->hash = fresh;
     p->slots = slots;
     for (uint32_t i = 0; i < p->count; ++i)
-        if (p->entries[i].key != V_HOLE)
+        if (ENTRIES(p)[i].key != V_HOLE)
             hash_insert(p, i);
     return true;
 }
@@ -74,23 +93,28 @@ static void props_compact(js_t *js, props_t *p)
 {
     uint32_t n = 0;
     for (uint32_t i = 0; i < p->count; ++i)
-        if (p->entries[i].key != V_HOLE)
-            p->entries[n++] = p->entries[i];
+        if (ENTRIES(p)[i].key != V_HOLE)
+            ENTRIES(p)[n++] = ENTRIES(p)[i];
     p->count = n;
     if (p->slots)
         hash_rebuild(js, p, p->slots);
 }
 
-entry_t *prop_find(object_t *o, key_t key)
+entry_t *prop_find(js_t *js, object_t *o, key_t key)
 {
+    /* A closure has no properties of its own until one of its first three is used or any
+       other is added, so their order stays as in other engines */
+    if ((o->flags & OBJECT_LAZY) && (key == js->names[A_length] || key == js->names[A_name] ||
+                                     key == js->names[A_prototype]))
+        function_materialize(js, o);
     props_t *p = o->props;
     if (!p)
         return 0;
     if (!p->slots)
     {
         for (uint32_t i = 0; i < p->count; ++i)
-            if (p->entries[i].key == key)
-                return &p->entries[i];
+            if (ENTRIES(p)[i].key == key)
+                return &ENTRIES(p)[i];
         return 0;
     }
     uint32_t mask = p->slots - 1, at = key_hash(key) & mask;
@@ -99,14 +123,16 @@ entry_t *prop_find(object_t *o, key_t key)
         uint32_t index = p->hash[at];
         if (!index)
             return 0;
-        if (p->entries[index - 1].key == key)
-            return &p->entries[index - 1];
+        if (ENTRIES(p)[index - 1].key == key)
+            return &ENTRIES(p)[index - 1];
         at = (at + 1) & mask;
     }
 }
 
 entry_t *prop_add(js_t *js, object_t *o, key_t key, value_t v, uint32_t flags)
 {
+    if (o->flags & OBJECT_LAZY)
+        function_materialize(js, o);
     props_t *p = props_make(js, o);
     if (!p)
         return 0;
@@ -116,18 +142,16 @@ entry_t *prop_add(js_t *js, object_t *o, key_t key, value_t v, uint32_t flags)
             props_compact(js, p);
         if (p->count == p->capacity)
         {
-            uint32_t capacity = p->capacity ? p->capacity * 2 : 4;
-            entry_t *larger =
-                gc_block_resize(js, p->entries, p->capacity * (uint32_t)sizeof(entry_t),
-                                capacity * (uint32_t)sizeof(entry_t));
+            uint32_t capacity = p->capacity < FIRST_CAPACITY ? FIRST_CAPACITY : p->capacity * 2;
+            props_t *larger = gc_block_resize(js, p, props_bytes(p->capacity), props_bytes(capacity));
             if (!larger)
                 return 0;
-            p->entries = larger;
+            o->props = p = larger;
             p->capacity = capacity;
         }
     }
     uint32_t index = p->count++;
-    p->entries[index] = (entry_t){key, v, flags};
+    ENTRIES(p)[index] = (entry_t){key, v, flags};
     ++p->live;
     if (p->slots)
     {
@@ -143,7 +167,7 @@ entry_t *prop_add(js_t *js, object_t *o, key_t key, value_t v, uint32_t flags)
         return 0;
     if (key_is_index(key))
         o->flags |= OBJECT_SPARSE;
-    return &p->entries[index];
+    return &ENTRIES(p)[index];
 }
 
 void prop_remove(js_t *js, object_t *o, entry_t *e)
@@ -284,7 +308,7 @@ static int own_slot(js_t *js, object_t *o, key_t key, slot_t *s)
             return 1;
         }
     }
-    entry_t *e = prop_find(o, key);
+    entry_t *e = prop_find(js, o, key);
     if (!e)
         return 0;
     s->kind = SLOT_ENTRY;
@@ -370,7 +394,7 @@ static int store(js_t *js, object_t *o, key_t key, value_t v, uint32_t flags)
         if (flags == element_flags(o) && dense_fits(o, index) &&
             !(index < o->element_count ? 0 : 0))
         {
-            entry_t *old = (o->flags & OBJECT_SPARSE) ? prop_find(o, key) : 0;
+            entry_t *old = (o->flags & OBJECT_SPARSE) ? prop_find(js, o, key) : 0;
             if (old)
                 prop_remove(js, o, old);
             return element_put(js, o, index, v) ? 1 : (js_throw_memory(js), -1);
@@ -378,7 +402,7 @@ static int store(js_t *js, object_t *o, key_t key, value_t v, uint32_t flags)
         if (index < o->element_count)
             o->elements[index] = V_HOLE;
     }
-    entry_t *e = prop_find(o, key);
+    entry_t *e = prop_find(js, o, key);
     if (e)
     {
         e->value = v;
@@ -546,7 +570,7 @@ static int array_set_length(js_t *js, object_t *o, const descriptor_t *d, bool t
             props_t *p = o->props;
             for (uint32_t i = 0; p && i < p->count; ++i)
             {
-                entry_t *e = &p->entries[i];
+                entry_t *e = &ENTRIES(p)[i];
                 if (key_is_index(e->key) && key_index(e->key) >= length &&
                     !(e->flags & PROP_CONFIGURABLE) && key_index(e->key) + 1 > keep)
                     keep = key_index(e->key) + 1;
@@ -562,7 +586,7 @@ static int array_set_length(js_t *js, object_t *o, const descriptor_t *d, bool t
                     }
             for (uint32_t i = 0; p && i < p->count; ++i)
             {
-                entry_t *e = &p->entries[i];
+                entry_t *e = &ENTRIES(p)[i];
                 if (key_is_index(e->key) && key_index(e->key) >= keep)
                     prop_remove(js, o, e);
             }
@@ -757,6 +781,8 @@ static void sort_indices(key_t *keys, uint32_t n)
 
 value_t ordinary_own_keys(js_t *js, object_t *o)
 {
+    if (o->flags & OBJECT_LAZY)
+        function_materialize(js, o);
     value_t result = array_new(js, 0);
     if (result == V_EXCEPTION)
         return result;
@@ -775,7 +801,7 @@ value_t ordinary_own_keys(js_t *js, object_t *o)
     {
         uint32_t first = n;
         for (uint32_t i = 0; i < p->count; ++i)
-            if (key_is_index(p->entries[i].key) && !element_put(js, a, n++, p->entries[i].key))
+            if (key_is_index(ENTRIES(p)[i].key) && !element_put(js, a, n++, ENTRIES(p)[i].key))
                 return js_throw_memory(js);
         if (n > first && o->element_count)
             sort_indices(a->elements, n); /* mixed with the dense ones */
@@ -788,7 +814,7 @@ value_t ordinary_own_keys(js_t *js, object_t *o)
     for (int pass = 0; pass < 2 && p; ++pass)
         for (uint32_t i = 0; i < p->count; ++i)
         {
-            key_t k = p->entries[i].key;
+            key_t k = ENTRIES(p)[i].key;
             if (k == V_HOLE || key_is_index(k) || is_symbol(k) != (pass == 1))
                 continue;
             if (is_symbol(k) && (((symbol_t *)pointer_of(k))->cell.bits & 1))
@@ -995,7 +1021,7 @@ int js_create_data(js_t *js, object_t *o, key_t key, value_t v)
     if (!class_ops[class_of(o)].exotic && class_of(o) != CLASS_ARRAY &&
         (o->flags & OBJECT_EXTENSIBLE))
     {
-        entry_t *e = key_is_index(key) ? 0 : prop_find(o, key);
+        entry_t *e = key_is_index(key) ? 0 : prop_find(js, o, key);
         if (!key_is_index(key))
         {
             if (e)
@@ -1126,8 +1152,8 @@ void object_mark(js_t *js, object_t *o)
     if (p)
         for (uint32_t i = 0; i < p->count; ++i)
         {
-            gc_mark_value(js, p->entries[i].key);
-            gc_mark_value(js, p->entries[i].value);
+            gc_mark_value(js, ENTRIES(p)[i].key);
+            gc_mark_value(js, ENTRIES(p)[i].value);
         }
     for (uint32_t i = 0; i < o->element_count; ++i)
         gc_mark_value(js, o->elements[i]);

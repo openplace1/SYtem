@@ -84,12 +84,12 @@ static bool plain(value_t o)
 bool array_iteration_plain(js_t *js, object_t *a)
 {
     if (!array_dense(a) || a->proto != js->protos[PROTO_ARRAY] ||
-        prop_find(a, js->symbols[SYM_ITERATOR]))
+        prop_find(js, a, js->symbols[SYM_ITERATOR]))
         return false;
-    entry_t *e = prop_find(js->protos[PROTO_ARRAY], js->symbols[SYM_ITERATOR]);
+    entry_t *e = prop_find(js, js->protos[PROTO_ARRAY], js->symbols[SYM_ITERATOR]);
     if (!e || e->value != js->array_proto_values)
         return false;
-    entry_t *n = prop_find(js->protos[PROTO_ARRAY_ITERATOR], js->names[A_next]);
+    entry_t *n = prop_find(js, js->protos[PROTO_ARRAY_ITERATOR], js->names[A_next]);
     return n && n->value == js->array_iterator_next;
 }
 

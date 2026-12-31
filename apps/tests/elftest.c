@@ -235,7 +235,7 @@ int main(int argc, char **argv)
     app_api->memory_info(&after);
     report("brk grows the heap by 1 MiB", grown && kept && before.free_kib - during.free_kib >= 1024);
     report("brk gives the pages back", shrunk && after.free_kib == before.free_kib);
-    report("brk stops at the 64 MiB limit", app_api->brk(start + ELF_HEAP_LIMIT + 4096u) == start);
+    report("brk stops at the limit of the heap", app_api->brk(start + ELF_HEAP_LIMIT + 4096u) == start);
     report("memory beyond the heap is out of reach",
            run_child("beyond-heap", &notice) == -1 && notice.reason == PROCESS_END_FAULT);
     report("a stack overflow stops the program",

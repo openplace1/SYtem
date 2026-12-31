@@ -255,8 +255,20 @@ value_t closure_new(js_t *js, code_t *code, upvalue_t **upvalues, object_t *home
         if (flags & CODE_DERIVED)
             o->flags |= OBJECT_DERIVED;
     }
-    value_t self = v_object(o);
-    js_root(js, &self);
+    /* length, name and prototype come when they are first used (function_materialize):
+       most functions of a big page never need them */
+    o->flags |= OBJECT_LAZY;
+    return v_object(o);
+}
+
+void function_materialize(js_t *js, object_t *o)
+{
+    o->flags &= ~OBJECT_LAZY;
+    code_t *code = ((function_t *)o)->code;
+    uint32_t flags = code->flags;
+    bool ordinary =
+        !(flags & (CODE_ARROW | CODE_METHOD | CODE_GENERATOR | CODE_ASYNC | CODE_SCRIPT));
+    /* Allocations do not collect, so the function stays where it is */
     set_function_length(js, o, code->param_count);
     js_define(js, o, js->names[A_name], code->name, PROP_CONFIGURABLE);
     if (ordinary || (flags & CODE_GENERATOR))
@@ -269,16 +281,11 @@ value_t closure_new(js_t *js, code_t *code, upvalue_t **upvalues, object_t *home
                 js->protos[(flags & CODE_ASYNC) ? PROTO_ASYNC_GENERATOR : PROTO_GENERATOR];
         object_t *proto = object_new(js, proto_of_proto, CLASS_OBJECT, sizeof(object_t));
         if (!proto)
-        {
-            js_unroot(js, 1);
-            return js_throw_memory(js);
-        }
+            return;
         if (!(flags & CODE_GENERATOR))
-            js_define(js, proto, js->names[A_constructor], self, PROP_HIDDEN);
+            js_define(js, proto, js->names[A_constructor], v_object(o), PROP_HIDDEN);
         js_define(js, o, js->names[A_prototype], v_object(proto), PROP_WRITABLE);
     }
-    js_unroot(js, 1);
-    return js->out_of_memory ? js_throw_memory(js) : self;
 }
 
 /* A closure of code in a constant, its upvalues from the running frame */
@@ -1463,7 +1470,7 @@ static value_t for_in_start(js_t *js, value_t v)
                 js_unroot(js, 1);
                 goto failed3;
             }
-            if (prop_find(object_of(seen), key) ||
+            if (prop_find(js, object_of(seen), key) ||
                 (key_is_index(key) && key_index(key) < object_of(seen)->element_count &&
                  object_of(seen)->elements[key_index(key)] != V_HOLE))
                 continue;
@@ -1570,7 +1577,7 @@ static value_t get_private(js_t *js, value_t obj, value_t name)
 {
     if (!is_object(obj))
         return private_missing(js, name, "read");
-    entry_t *e = prop_find(object_of(obj), name);
+    entry_t *e = prop_find(js, object_of(obj), name);
     if (!e)
         return private_missing(js, name, "read");
     if (e->flags & PROP_ACCESSOR)
@@ -1588,7 +1595,7 @@ static int set_private(js_t *js, value_t obj, value_t name, value_t v)
 {
     if (!is_object(obj))
         return private_missing(js, name, "write"), -1;
-    entry_t *e = prop_find(object_of(obj), name);
+    entry_t *e = prop_find(js, object_of(obj), name);
     if (!e)
         return private_missing(js, name, "write"), -1;
     symbol_t *s = pointer_of(name);
@@ -1611,7 +1618,7 @@ static int set_private(js_t *js, value_t obj, value_t name, value_t v)
 static int define_private(js_t *js, value_t obj, value_t name, value_t v, int kind)
 {
     object_t *o = object_of(obj);
-    entry_t *e = prop_find(o, name);
+    entry_t *e = prop_find(js, o, name);
     symbol_t *s = pointer_of(name);
     if (e && !((kind == 2 || kind == 3) && (e->flags & PROP_ACCESSOR)))
         return js_throw_error(js, ERR_TYPE, "Cannot initialize %v twice on the same object",
@@ -1717,7 +1724,7 @@ static int make_class(js_t *js, value_t *sp, bool extends)
 
 static value_t global_get(js_t *js, value_t name, bool for_typeof)
 {
-    entry_t *e = prop_find(js->global_lexical, name);
+    entry_t *e = prop_find(js, js->global_lexical, name);
     if (e)
     {
         if (e->value == V_UNINIT)
@@ -1727,7 +1734,7 @@ static value_t global_get(js_t *js, value_t name, bool for_typeof)
     }
     object_t *g = js->global;
     /* Plain data properties of the global object are the common case */
-    entry_t *own = prop_find(g, name);
+    entry_t *own = prop_find(js, g, name);
     if (own && !(own->flags & PROP_ACCESSOR) && !class_ops[class_of(g)].exotic)
         return own->value;
     int has = obj_has_property(js, g, name);
@@ -1744,7 +1751,7 @@ static value_t global_get(js_t *js, value_t name, bool for_typeof)
 
 static int global_set(js_t *js, value_t name, value_t v, bool strict)
 {
-    entry_t *e = prop_find(js->global_lexical, name);
+    entry_t *e = prop_find(js, js->global_lexical, name);
     if (e)
     {
         if (e->value == V_UNINIT)
@@ -1757,7 +1764,7 @@ static int global_set(js_t *js, value_t name, value_t v, bool strict)
         return 0;
     }
     object_t *g = js->global;
-    entry_t *own = prop_find(g, name);
+    entry_t *own = prop_find(js, g, name);
     if (own && (own->flags & (PROP_ACCESSOR | PROP_WRITABLE)) == PROP_WRITABLE &&
         !class_ops[class_of(g)].exotic)
     {
@@ -1781,13 +1788,13 @@ static int check_globals(js_t *js, value_box_t *box)
     for (uint32_t i = 1; i < box->count; ++i)
     {
         value_t name = box->values[i];
-        if (prop_find(js->global_lexical, name))
+        if (prop_find(js, js->global_lexical, name))
             return js_throw_error(js, ERR_SYNTAX, "Identifier '%v' has already been declared",
                                   name),
                    -1;
         if (i <= lexical)
         {
-            entry_t *e = prop_find(js->global, name);
+            entry_t *e = prop_find(js, js->global, name);
             if (e && !(e->flags & PROP_CONFIGURABLE))
                 return js_throw_error(js, ERR_SYNTAX, "Identifier '%v' has already been declared",
                                       name),
@@ -2255,7 +2262,7 @@ static value_t execute(js_t *js, frame_t *entry, value_t throw_value)
         case OP_DELETE_GLOBAL:
         {
             value_t name = CONSTANT();
-            if (prop_find(js->global_lexical, name))
+            if (prop_find(js, js->global_lexical, name))
             {
                 *sp++ = V_FALSE;
                 break;
@@ -2314,7 +2321,7 @@ static value_t execute(js_t *js, frame_t *entry, value_t throw_value)
         case OP_INIT_LEXICAL:
         {
             value_t name = CONSTANT();
-            entry_t *e = prop_find(js->global_lexical, name);
+            entry_t *e = prop_find(js, js->global_lexical, name);
             value_t v = *--sp;
             if (e)
             {
@@ -2464,7 +2471,7 @@ static value_t execute(js_t *js, frame_t *entry, value_t throw_value)
             {
                 /* Plain data properties of plain objects first */
                 object_t *o = object_of(target);
-                entry_t *e = class_ops[class_of(o)].exotic ? 0 : prop_find(o, name);
+                entry_t *e = class_ops[class_of(o)].exotic ? 0 : prop_find(js, o, name);
                 if (e && !(e->flags & PROP_ACCESSOR))
                 {
                     sp[-1] = e->value;
@@ -2497,7 +2504,7 @@ static value_t execute(js_t *js, frame_t *entry, value_t throw_value)
             if (is_object(target))
             {
                 object_t *o = object_of(target);
-                entry_t *e = class_ops[class_of(o)].exotic ? 0 : prop_find(o, name);
+                entry_t *e = class_ops[class_of(o)].exotic ? 0 : prop_find(js, o, name);
                 if (e && (e->flags & (PROP_ACCESSOR | PROP_WRITABLE)) == PROP_WRITABLE)
                 {
                     e->value = v;
@@ -2687,7 +2694,7 @@ static value_t execute(js_t *js, frame_t *entry, value_t throw_value)
                                ((symbol_t *)pointer_of(name))->description, obj);
                 goto exception;
             }
-            sp[-2] = v_bool(prop_find(object_of(obj), name) != 0);
+            sp[-2] = v_bool(prop_find(js, object_of(obj), name) != 0);
             --sp;
             break;
         }
@@ -2724,7 +2731,7 @@ static value_t execute(js_t *js, frame_t *entry, value_t throw_value)
         {
             value_t name = CONSTANT();
             object_t *o = object_of(sp[-2]);
-            entry_t *e = prop_find(o, name);
+            entry_t *e = prop_find(js, o, name);
             if (e && !(e->flags & PROP_ACCESSOR))
             {
                 e->value = sp[-1];
@@ -2849,7 +2856,7 @@ static value_t execute(js_t *js, frame_t *entry, value_t throw_value)
             THROW_IF(key == V_EXCEPTION);
             object_t *fo = object_of(sp[-1]);
             /* Classes with a static name keep it */
-            entry_t *own = prop_find(fo, js->names[A_name]);
+            entry_t *own = prop_find(js, fo, js->names[A_name]);
             if (!(own && class_of(fo) == CLASS_FUNCTION &&
                   (((function_t *)fo)->code->flags & CODE_CONSTRUCTOR) &&
                   own->flags != PROP_CONFIGURABLE))
@@ -3836,11 +3843,11 @@ void error_capture_stack(js_t *js, object_t *error)
     value_t name = V_UNDEFINED, message = V_UNDEFINED;
     for (object_t *o = error; o && name == V_UNDEFINED; o = o->proto)
     {
-        entry_t *e = prop_find(o, js->names[A_name]);
+        entry_t *e = prop_find(js, o, js->names[A_name]);
         if (e && !(e->flags & PROP_ACCESSOR) && is_string(e->value))
             name = e->value;
     }
-    entry_t *m = prop_find(error, js->names[A_message]);
+    entry_t *m = prop_find(js, error, js->names[A_message]);
     if (m && !(m->flags & PROP_ACCESSOR) && is_string(m->value))
         message = m->value;
     builder_string(&b, name == V_UNDEFINED ? js->names[A_Error] : name);

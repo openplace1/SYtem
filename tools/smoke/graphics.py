@@ -254,17 +254,17 @@ def gpu_sim_session(iso, demo_disk, temporary):
             screens[mode, "Files"] = qmp.screen(dump)
             qmp.key("meta_l")
             time.sleep(4)
-            # the simulation draws slowly, a frame of the opening can take longer than 0.6 s:
-            # Start is taken once its card stayed the same for three looks in a row
+            # the simulation draws slowly, a frame of the opening can take two seconds and more:
+            # Start is taken once its card stayed the same for six looks in a row
             card = (10, 150, 360, 548)
             last = qmp.screen(dump)
-            deadline = time.monotonic() + 45
+            deadline = time.monotonic() + 60
             still = 0
             while True:
                 time.sleep(0.6)
                 shown = qmp.screen(dump)
                 still = still + 1 if changed_pixels(last, shown, card) == 0 else 0
-                if still >= 3 or time.monotonic() > deadline:
+                if still >= 6 or time.monotonic() > deadline:
                     break
                 last = shown
             screens[mode, "Start"] = shown

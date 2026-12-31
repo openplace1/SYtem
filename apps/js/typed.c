@@ -1853,7 +1853,7 @@ void init_typed(js_t *js)
     for (uint32_t i = 0; i < sizeof(generic) / sizeof(generic[0]); ++i)
     {
         value_t key = atom_new(js, generic[i].name);
-        entry_t *e = key == V_EXCEPTION ? 0 : prop_find(ap, key);
+        entry_t *e = key == V_EXCEPTION ? 0 : prop_find(js, ap, key);
         if (!e)
             continue;
         value_t f = native_with_name(js, typed_generic, key, generic[i].length, 0);

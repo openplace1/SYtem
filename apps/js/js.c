@@ -384,7 +384,7 @@ static void describe_exception(js_t *js, value_t e, char *error, uint32_t capaci
     {
         js->timed_out = false;
         /* A script stopped for running too long: where it was is worth more than its line */
-        entry_t *stack = prop_find(object_of(e), js->names[A_stack]);
+        entry_t *stack = prop_find(js, object_of(e), js->names[A_stack]);
         uint32_t length;
         char *utf8 = stack && is_string(stack->value) ? str_utf8(js, stack->value, &length) : 0;
         if (utf8)
@@ -397,16 +397,16 @@ static void describe_exception(js_t *js, value_t e, char *error, uint32_t capaci
     {
         /* Error objects: their own toString, and the place of their first frame */
         text = js_invoke(js, e, js->names[A_toString], 0, 0);
-        entry_t *line = prop_find(object_of(e), js->names[A_lineNumber]);
-        entry_t *file = prop_find(object_of(e), js->names[A_fileName]);
-        entry_t *column = prop_find(object_of(e), js->names[A_columnNumber]);
+        entry_t *line = prop_find(js, object_of(e), js->names[A_lineNumber]);
+        entry_t *file = prop_find(js, object_of(e), js->names[A_fileName]);
+        entry_t *column = prop_find(js, object_of(e), js->names[A_columnNumber]);
         if (line && file && is_string(file->value) && column)
             where = js_format(js, "%v:%v:%v", file->value, line->value, column->value);
         else if (line && file && is_string(file->value))
             where = js_format(js, "%v:%v", file->value, line->value);
         else
         {
-            entry_t *stack = prop_find(object_of(e), js->names[A_stack]);
+            entry_t *stack = prop_find(js, object_of(e), js->names[A_stack]);
             if (stack && is_string(stack->value))
             {
                 string_t *s = str_flat(js, stack->value);

@@ -106,6 +106,8 @@ typedef struct
     volatile uint32_t at;  /* milliseconds since boot */
     volatile uint32_t state;
     volatile uint32_t flags;
+    volatile uint32_t decoded; /* pictures decoded since the media opened */
+    volatile uint32_t dropped; /* of them, those that came too late to be shown */
 } media_clock_t;
 
 #endif

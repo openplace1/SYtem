@@ -55,7 +55,7 @@ void js_method(js_t *js, object_t *o, const char *name, native_t call, int lengt
     if (getter || setter)
     {
         /* A pair: the other half may be there already */
-        entry_t *e = prop_find(o, key);
+        entry_t *e = prop_find(js, o, key);
         if (e && (e->flags & PROP_ACCESSOR))
         {
             accessor_t *a = pointer_of(e->value);
@@ -1304,7 +1304,7 @@ NATIVE(function_to_string)
     value_t name = V_UNDEFINED;
     if (class_of(o) == CLASS_NATIVE)
     {
-        entry_t *e = prop_find(o, js->names[A_name]);
+        entry_t *e = prop_find(js, o, js->names[A_name]);
         if (e && !(e->flags & PROP_ACCESSOR) && is_string(e->value))
             name = e->value;
     }
@@ -1497,7 +1497,7 @@ NATIVE(symbol_for)
     if (key == V_EXCEPTION)
         return key;
     object_t *r = object_of(js->registry);
-    entry_t *e = prop_find(r, key);
+    entry_t *e = prop_find(js, r, key);
     if (e)
         return e->value;
     js_root(js, &key);

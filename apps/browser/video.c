@@ -322,6 +322,10 @@ int32_t video_get(const node_t *node, int field, int32_t a)
         return (int32_t)v->buffered;
     case VIDEO_SEEKING:
         return v->seeking;
+    case VIDEO_DECODED:
+        return v->clock ? (int32_t)v->clock->decoded : 0;
+    case VIDEO_DROPPED:
+        return v->clock ? (int32_t)v->clock->dropped : 0;
     default:
         return 0;
     }

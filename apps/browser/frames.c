@@ -204,13 +204,15 @@ static frame_t *frame_of_pid(uint32_t pid)
     return 0;
 }
 
-/* The address and the name; for a Worker then "module" or "classic" and the text of a blob:
-   script */
+/* The address and the name; for a frame then the address of its page (the referrer of the
+   frame's page), for a Worker "module" or "classic" and the text of a blob: script */
 static void send_go(frame_t *f)
 {
     if (!f->created)
         return;
-    uint32_t size = text_size(f->address) + 1 + text_size(f->name) + 1 + 8 + f->source_size;
+    const char *parent = browser_address();
+    uint32_t size = text_size(f->address) + 1 + text_size(f->name) + 1 + 8 + f->source_size +
+                    text_size(parent) + 1;
     char *text = heap_alloc(size);
     if (!text)
         return;
@@ -223,6 +225,8 @@ static void send_go(frame_t *f)
             memcpy(out, f->source, f->source_size);
         out += f->source_size;
     }
+    else
+        out = text_append(out, parent) + 1;
     (void)frame_send(f->pid, FRAME_GO, window_of(f),
                      (browser_frame_depth() + 1u) | (f->worker ? FRAME_WORKER : 0u), text,
                      (uint32_t)(out - text));

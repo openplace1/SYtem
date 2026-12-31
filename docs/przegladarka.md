@@ -266,7 +266,15 @@ alternatyw (YouTube buduje jedno z ponad 2000 encji HTML), a kod nieścisły mo�
 mieć funkcję jako treść `if` (Annex B). W konsoli długie adresy skryptów tracą
 środek, żeby wiersz i kolumna błędu zostały widoczne.
 
-Każda strona ma na skrypty od 48 do 256 MiB pamięci (do połowy wolnego RAM-u) i 20 s na każde zadanie (skrypt,
+Funkcje dostają `length`, `name` i `prototype` (z obiektem prototypu) dopiero
+przy pierwszym użyciu, jak w innych silnikach: komponenty YouTube tworzą setki
+tysięcy funkcji, z których mało która tego potrzebuje. Tablica własności obiektu
+jest jednym blokiem z nagłówkiem, a odśmiecacz oddaje jej nieużywane miejsca.
+Strona wyników i strona filmu YouTube razem mieszczą się dzięki temu w około
+240 MiB zamiast wypełniać limit, przy którym odśmiecacz pracował bez przerwy
+(przeglądarka nie odpowiadała).
+
+Każda strona ma na skrypty od 48 do 432 MiB pamięci (do połowy wolnego RAM-u i do 3/4 sterty programu, 576 MiB) i 20 s na każde zadanie (skrypt,
 timer, obsługę zdarzenia, rundę zadań obietnic); po przekroczeniu zadanie
 kończy się błędem, którego skrypt nie może złapać, a strona działa dalej.
 Na zdjęcia strona dostaje 1/8 wolnej pamięci (od 16 do 96 MiB), więc
@@ -363,6 +371,16 @@ kończą się na korzeniu, a `composedPath()` ukrywa zamknięte drzewa. Są
 `assignedNodes`/`assignedElements` (z `flatten`), `assignedSlot`,
 zdarzenie `slotchange`, `getRootNode({composed})`, `activeElement` i
 `elementFromPoint` widziane z dokumentu i z korzenia.
+
+Strona otwarta z linku, formularza, skryptu albo jako ramka dostaje nagłówek
+`Referer` i `document.referrer` jak w innych przeglądarkach
+(`strict-origin-when-cross-origin`): w tym samym pochodzeniu pełny adres bez
+fragmentu, do innego samo pochodzenie, z `https` do `http` nic; link z
+`rel=noreferrer` go nie daje. Odtwarzacze osadzone YouTube bez tego pokazują
+„Błąd 153”. Jest też Trusted Types (`trustedTypes.createPolicy`,
+`TrustedHTML`, `TrustedScript`, `TrustedScriptURL`, `isHTML`, `emptyHTML`,
+`getPropertyType` i inne); bez CSP, która ich wymaga, miejsca biorące tekst
+biorą też te wartości.
 
 Hosty `m.*` (np. `m.youtube.com`) dostają identyfikator przeglądarki
 z Androida, więc serwują wersję mobilną. Mobilny YouTube działa: strona
@@ -581,3 +599,16 @@ H.264), do dwóch `SourceBuffer` (obraz i dźwięk) z `appendBuffer`, `remove`, 
 oraz `duration` i `endOfStream`. Segmenty fMP4 (`moof` + `mdat`) zastępują próbki, na które
 nachodzą, a nowy segment inicjujący w trakcie (zmiana jakości) zmienia rozdzielczość od
 swojej klatki kluczowej. Przewinięcie poza bufor czeka (`waiting`) na dane strony.
+
+Proces filmu dekoduje najpierw dźwięk, tyle, ile mieści pierścień sterownika (2 sekundy), a
+dopiero potem następną klatkę obrazu; klatka, która przyszła ponad 60 ms po usłyszanym już
+dźwięku, nie jest przeliczana na RGB, tylko liczona jako zgubiona, jak w innych
+przeglądarkach. Dźwięk się więc nie urywa, gdy obraz nie nadąża, a
+`getVideoPlaybackQuality()` (`VideoPlaybackQuality`) podaje prawdziwe liczby klatek
+zdekodowanych i zgubionych; YouTube na ich podstawie sam obniża jakość. Jest też
+`navigator.mediaCapabilities` (`decodingInfo`, `encodingInfo`): `supported` jak
+`isTypeSupported`, `smooth` do 854x480 przy 30 klatkach na sekundę, `powerEfficient`
+nigdy (dekoder działa w procesorze). YouTube po 20–60 sekundach zwykle przestaje wysyłać
+dane (StreamProtectionStatus 3, „wymagana atestacja”), mimo że skrypt BotGuard działa
+bez błędów i token PO jest dołączany: to decyzja serwera Google, której przeglądarka nie
+obchodzi.

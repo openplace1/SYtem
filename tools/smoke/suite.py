@@ -128,10 +128,14 @@ def main(iso, demo_disk):
             ("rm LEVELS.CFG", "sytem:/> "),
             ("run /BIN/LEVEL.BIN", "sytem:/> "),
             ("mount", "sytem:/> "),
+            ("log", "sytem:/> "),
         ])
         require(levels, ["/Tests/RING.BIN = app (Ring 3)", "Program ring: app (Ring 3)",
                          "CPU exception 13 in app; program stopped.",
                          "CPU exception 14 in app; program stopped.",
+                         # the system log keeps where in the program's code it happened
+                         "IOPROBE: stopped by CPU exception 13 at 0x",
+                         "MEMPROBE: stopped by CPU exception 14 at 0x",
                          "Program ring: kl (Ring 0)", "I/O access succeeded in kl",
                          "Kernel memory read succeeded in kl",
                          "Protected policy write denied", "Unapproved mount denied",
